@@ -35,6 +35,11 @@ import (
 const (
 	defaultMaxDecompressedResponseSize = 5 * 1024 * 1024
 	defaultMaxXMLTokens                = 50000
+
+	// maxAttributesPerElement bounds the number of attributes, including
+	// namespace declarations, on a single element. The cost of round-trip
+	// validation is quadratic in this number.
+	maxAttributesPerElement = 256
 )
 
 func (sp *SAMLServiceProvider) validationContext() *dsig.ValidationContext {
@@ -148,7 +153,10 @@ func (sp *SAMLServiceProvider) getDecryptCert() (*tls.Certificate, error) {
 	return &decryptCert, nil
 }
 
-func (sp *SAMLServiceProvider) decryptAssertions(el *etree.Element) error {
+// decryptAssertions replaces each EncryptedAssertion in a Response with the
+// result of decrypting it. responseSigned indicates whether the signature of the
+// Response has been verified. If not, the encrypted data is untrusted.
+func (sp *SAMLServiceProvider) decryptAssertions(el *etree.Element, limits *parseLimits, responseSigned bool) error {
 	var decryptCert *tls.Certificate
 
 	decryptAssertion := func(ctx etreeutils.NSContext, encryptedElement *etree.Element) error {
@@ -167,6 +175,14 @@ func (sp *SAMLServiceProvider) decryptAssertions(el *etree.Element) error {
 			return fmt.Errorf("unable to unmarshal encrypted assertion: %v", err)
 		}
 
+		if !responseSigned && !sp.AllowCBCInUnsignedResponses {
+			switch alg := encryptedAssertion.EncryptionMethod.Algorithm; alg {
+			case types.MethodAES128CBC, types.MethodAES256CBC, types.MethodTripleDESCBC:
+				return fmt.Errorf("refusing to decrypt assertion encrypted using %s in an unsigned response: "+
+					"configure the identity provider to sign responses or use AES-GCM, or set AllowCBCInUnsignedResponses", alg)
+			}
+		}
+
 		if decryptCert == nil {
 			decryptCert, err = sp.getDecryptCert()
 			if err != nil {
@@ -176,11 +192,16 @@ func (sp *SAMLServiceProvider) decryptAssertions(el *etree.Element) error {
 
 		raw, derr := encryptedAssertion.DecryptBytes(decryptCert)
 		if derr != nil {
-			return fmt.Errorf("unable to decrypt encrypted assertion: %v", derr)
+			return fmt.Errorf("unable to decrypt encrypted assertion: %w", derr)
 		}
 
-		doc, _, err := parseResponse(raw, sp.MaximumDecompressedBodySize, sp.MaximumXMLTokens)
+		doc, _, err := parseLimited(raw, limits)
 		if err != nil {
+			if !responseSigned {
+				// This reveals something about the decrypted data, so don't
+				// distinguish it from other failures.
+				return fmt.Errorf("unable to decrypt encrypted assertion: %w", types.ErrDecryptionFailed)
+			}
 			return fmt.Errorf("unable to create element from decrypted assertion bytes: %v", err)
 		}
 
@@ -299,7 +320,8 @@ func (sp *SAMLServiceProvider) ValidateEncodedResponse(encodedResponse string) (
 	}
 
 	// Parse the raw response
-	doc, unverifiedResponse, err := parseResponse(raw, sp.MaximumDecompressedBodySize, sp.MaximumXMLTokens)
+	limits := newParseLimits(sp.MaximumDecompressedBodySize, sp.MaximumXMLTokens)
+	doc, unverifiedResponse, err := parseLimited(raw, limits)
 	if err != nil {
 		return nil, err
 	}
@@ -339,7 +361,7 @@ func (sp *SAMLServiceProvider) ValidateEncodedResponse(encodedResponse string) (
 		// good case, no errors when verifying signature
 		// 1. Response is signed
 		// optionally decrypt each assertion
-		err = sp.decryptAssertions(signedResponseEl)
+		err = sp.decryptAssertions(signedResponseEl, limits, true)
 		if err != nil {
 			return nil, err
 		}
@@ -386,7 +408,7 @@ func (sp *SAMLServiceProvider) ValidateEncodedResponse(encodedResponse string) (
 	decodedResponse.EncryptedAssertions = []types.EncryptedAssertion{}
 
 	// first decrypt all assertions
-	err = sp.decryptAssertions(unverifiedResponse)
+	err = sp.decryptAssertions(unverifiedResponse, limits, false)
 	if err != nil {
 		return nil, err
 	}
@@ -497,18 +519,54 @@ func maybeDeflate(data []byte, maxSize int64, decoder func([]byte) error) error 
 	return decoder(deflated)
 }
 
-// parseResponse is a helper function that was refactored out so that the XML parsing behavior can be isolated and unit tested
-func parseResponse(xml []byte, maxSize int64, maxTokens int64) (*etree.Document, *etree.Element, error) {
-	var doc *etree.Document
-	var rawXML []byte
+// parseLimits tracks the resources that remain available for parsing the
+// documents that make up a single request.
+type parseLimits struct {
+	size   int64 // decompressed bytes
+	tokens int64
+}
 
+func newParseLimits(maxSize, maxTokens int64) *parseLimits {
+	if maxSize == 0 {
+		maxSize = defaultMaxDecompressedResponseSize
+	}
 	if maxTokens == 0 {
 		maxTokens = defaultMaxXMLTokens
 	}
+	return &parseLimits{size: maxSize, tokens: maxTokens}
+}
 
-	err := maybeDeflate(xml, maxSize, func(xml []byte) error {
-		if bound := 3*int64(bytes.Count(xml, []byte("<"))) + 1; bound > maxTokens {
-			return fmt.Errorf("document contains too many XML tokens: upper bound %d exceeds maximum of %d", bound, maxTokens)
+// xmlTokenBound returns an upper bound on the number of XML tokens in a document.
+func xmlTokenBound(xml []byte) int64 {
+	return 3*int64(bytes.Count(xml, []byte("<"))) + 1
+}
+
+func checkAttributeCount(el *etree.Element) error {
+	if len(el.Attr) > maxAttributesPerElement {
+		return fmt.Errorf("element has too many attributes: %d exceeds maximum of %d", len(el.Attr), maxAttributesPerElement)
+	}
+	for _, child := range el.ChildElements() {
+		if err := checkAttributeCount(child); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// parseResponse is a helper function that was refactored out so that the XML parsing behavior can be isolated and unit tested
+func parseResponse(xml []byte, maxSize int64, maxTokens int64) (*etree.Document, *etree.Element, error) {
+	return parseLimited(xml, newParseLimits(maxSize, maxTokens))
+}
+
+// parseLimited parses a document, deducting the resources it used from limits.
+func parseLimited(xml []byte, limits *parseLimits) (*etree.Document, *etree.Element, error) {
+	var doc *etree.Document
+	var rawXML []byte
+
+	// maybeDeflate treats a size of 0 as unset
+	err := maybeDeflate(xml, max(limits.size, 1), func(xml []byte) error {
+		if bound := xmlTokenBound(xml); bound > limits.tokens {
+			return fmt.Errorf("document contains too many XML tokens: upper bound %d exceeds maximum of %d", bound, limits.tokens)
 		}
 
 		doc = etree.NewDocument()
@@ -519,9 +577,18 @@ func parseResponse(xml []byte, maxSize int64, maxTokens int64) (*etree.Document,
 		return nil, nil, err
 	}
 
+	limits.size -= int64(len(rawXML))
+	limits.tokens -= xmlTokenBound(rawXML)
+
 	el := doc.Root()
 	if el == nil {
 		return nil, nil, fmt.Errorf("unable to parse response")
+	}
+
+	// This must cover the whole document, not only the root element, because
+	// all of it is round-trip validated.
+	if err := checkAttributeCount(&doc.Element); err != nil {
+		return nil, nil, err
 	}
 
 	// Examine the response for attempts to exploit weaknesses in Go's encoding/xml

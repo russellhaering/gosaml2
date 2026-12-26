@@ -152,35 +152,20 @@ func (ek *EncryptedKey) DecryptSymmetricKey(cert *tls.Certificate) (cipher.Block
 		case MethodRSAOAEP, MethodRSAOAEP2:
 			pt, err := rsa.DecryptOAEP(h, rand.Reader, pk, cipherText, nil)
 			if err != nil {
-				return nil, fmt.Errorf("rsa internal error: %v", err)
+				return nil, ErrDecryptionFailed
 			}
 
 			b, err := aes.NewCipher(pt)
 			if err != nil {
-				return nil, err
+				return nil, ErrDecryptionFailed
 			}
 
 			return b, nil
 		case MethodRSAv1_5:
-			pt, err := rsa.DecryptPKCS1v15(rand.Reader, pk, cipherText)
-			if err != nil {
-				return nil, fmt.Errorf("rsa internal error: %v", err)
-			}
-
-			//From https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf the xml encryption
-			//methods to be supported are from http://www.w3.org/2001/04/xmlenc#Element.
-			//https://www.w3.org/TR/2002/REC-xmlenc-core-20021210/Overview.html#Element.
-			//https://www.w3.org/TR/2002/REC-xmlenc-core-20021210/#sec-Algorithms
-			//Sec 5.4 Key Transport:
-			//The RSA v1.5 Key Transport algorithm given below are those used in conjunction with TRIPLEDES
-			//Please also see https://www.w3.org/TR/xmlenc-core/#sec-Algorithms and
-			//https://www.w3.org/TR/xmlenc-core/#rsav15note.
-			b, err := aes.NewCipher(pt)
-			if err != nil {
-				return nil, err
-			}
-
-			return b, nil
+			// PKCS#1 v1.5 key transport is vulnerable to Bleichenbacher's attack.
+			// The algorithm is chosen by the sender, so supporting it at all
+			// exposes the key even if the IdP is configured to use OAEP.
+			return nil, fmt.Errorf("RSA PKCS#1 v1.5 key transport (%s) is insecure and not supported, configure the identity provider to use RSA-OAEP", MethodRSAv1_5)
 		default:
 			return nil, fmt.Errorf("unsupported encryption algorithm: %s", ek.EncryptionMethod.Algorithm)
 		}

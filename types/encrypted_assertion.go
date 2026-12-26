@@ -20,8 +20,15 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/xml"
+	"errors"
 	"fmt"
 )
+
+// ErrDecryptionFailed is returned for every failure which depends on the result
+// of decrypting something. The cause is deliberately not reported, because
+// distinguishing (for example) bad padding from a bad key can allow an attacker
+// to decrypt messages.
+var ErrDecryptionFailed = errors.New("decryption failed")
 
 type EncryptedAssertion struct {
 	XMLName          xml.Name         `xml:"urn:oasis:names:tc:SAML:2.0:assertion EncryptedAssertion"`
@@ -45,8 +52,11 @@ func (ea *EncryptedAssertion) DecryptBytes(cert *tls.Certificate) ([]byte, error
 		ek = &ea.DetEncryptedKey
 	}
 	k, err := ek.DecryptSymmetricKey(cert)
-	if err != nil {
-		return nil, fmt.Errorf("cannot decrypt, error retrieving private key: %s", err)
+	if errors.Is(err, ErrDecryptionFailed) {
+		// Don't reveal that it was the key which couldn't be decrypted.
+		return nil, err
+	} else if err != nil {
+		return nil, fmt.Errorf("cannot decrypt, error retrieving private key: %w", err)
 	}
 
 	switch ea.EncryptionMethod.Algorithm {
@@ -62,7 +72,7 @@ func (ea *EncryptedAssertion) DecryptBytes(cert *tls.Certificate) ([]byte, error
 		nonce, data := data[:c.NonceSize()], data[c.NonceSize():]
 		plainText, err := c.Open(nil, nonce, data, nil)
 		if err != nil {
-			return nil, fmt.Errorf("cannot open AES-GCM: %s", err)
+			return nil, ErrDecryptionFailed
 		}
 		return plainText, nil
 	case MethodAES128CBC, MethodAES256CBC, MethodTripleDESCBC:
@@ -80,7 +90,7 @@ func (ea *EncryptedAssertion) DecryptBytes(cert *tls.Certificate) ([]byte, error
 		data = bytes.TrimRight(data, "\x00")
 
 		if len(data) == 0 {
-			return nil, fmt.Errorf("CBC decrypted data is empty after trimming zero bytes")
+			return nil, ErrDecryptionFailed
 		}
 
 		// Validate and remove padding. The pad length byte indicates
@@ -88,7 +98,7 @@ func (ea *EncryptedAssertion) DecryptBytes(cert *tls.Certificate) ([]byte, error
 		// crafted ciphertext.
 		padLength := int(data[len(data)-1])
 		if padLength == 0 || padLength > len(data) || padLength > k.BlockSize() {
-			return nil, fmt.Errorf("invalid CBC padding length: %d (data length: %d, block size: %d)", padLength, len(data), k.BlockSize())
+			return nil, ErrDecryptionFailed
 		}
 
 		return data[:len(data)-padLength], nil
@@ -101,7 +111,7 @@ func (ea *EncryptedAssertion) DecryptBytes(cert *tls.Certificate) ([]byte, error
 func (ea *EncryptedAssertion) Decrypt(cert *tls.Certificate) (*Assertion, error) {
 	plaintext, err := ea.DecryptBytes(cert)
 	if err != nil {
-		return nil, fmt.Errorf("Error decrypting assertion: %v", err)
+		return nil, fmt.Errorf("Error decrypting assertion: %w", err)
 	}
 
 	assertion := &Assertion{}
