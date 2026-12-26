@@ -59,11 +59,11 @@ var oneLoginScenarioErrors = map[int]string{
 	// 15 - signed(Response(signed(Assertion))) - 04 Response content changed slightly
 	15: "error validating response: Signature could not be verified",
 	// 16 - Response(encrypted(signed(Assertion))) - 06 CipherValue of EncryptedKey changed slightly
-	16: "error validating response: unable to decrypt encrypted assertion: cannot decrypt, error retrieving private key: rsa internal error: crypto/rsa: decryption error",
+	16: "error validating response: unable to decrypt encrypted assertion: decryption failed",
 	// 17 - signed(Response(encrypted(Assertion))) - 07 Response content changed slightly
 	17: "error validating response: Signature could not be verified",
 	// 18 - signed(Response(encrypted(signed(Assertion)))) - 16 signed (signature valid, still cannot decrypt)
-	18: "error validating response: unable to decrypt encrypted assertion: cannot decrypt, error retrieving private key: rsa internal error: crypto/rsa: decryption error",
+	18: "error validating response: unable to decrypt encrypted assertion: decryption failed",
 	// 81 - Response(Assertion) - 99 missing assertion and response signature
 	81: "error validating response: Missing signature referencing the top-level element",
 	// 82 - Response(Assertion) - 99 missing assertion and response signature
@@ -198,6 +198,7 @@ func TestOneLoginCasesLocally(t *testing.T) {
 			SPKeyStore:                  LoadKeyStore("./testdata/onelogin/sp.encryption.cert", "./testdata/onelogin/sp.encryption.key"),
 			SPSigningKeyStore:           LoadKeyStore("./testdata/onelogin/sp.signing.cert", "./testdata/onelogin/sp.signing.key"),
 			ValidateEncryptionCert:      true,
+			AllowCBCInUnsignedResponses: true, // required for Response(encrypted(signed(Assertion)))
 		}
 	}
 

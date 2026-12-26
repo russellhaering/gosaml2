@@ -100,8 +100,20 @@ type SAMLServiceProvider struct {
 	// MaximumXMLTokens bounds the number of XML tokens allowed in a decoded
 	// document. If 0, a default of 50000 is used. IdPs that emit very large
 	// attribute lists (e.g. group memberships with thousands of values) may
-	// need to raise this.
+	// need to raise this. The limit is shared between a Response and any
+	// assertions that are decrypted from it.
 	MaximumXMLTokens int64
+
+	// AllowCBCInUnsignedResponses permits assertions encrypted using a CBC mode
+	// cipher (AES-CBC or 3DES-CBC) in Responses which are not themselves signed.
+	//
+	// CBC ciphertext is malleable. If the Response isn't signed it has to be
+	// decrypted before anything has been authenticated, and an attacker who
+	// can observe why (or how quickly) decryption fails can recover the
+	// contents of an encrypted assertion. Prefer configuring the identity
+	// provider to sign Responses or to encrypt using AES-GCM. If this is
+	// enabled, avoid exposing validation errors to users.
+	AllowCBCInUnsignedResponses bool
 
 	signingContextMu sync.RWMutex
 	signingContext   *dsig.SigningContext
