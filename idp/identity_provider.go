@@ -186,8 +186,8 @@ func (idp *IdentityProvider) sessionLifetime() time.Duration {
 	return 8 * time.Hour
 }
 
-// Signer returns a dsig.Signer configured for this identity provider.
-func (idp *IdentityProvider) Signer() (*dsig.Signer, error) {
+// getSigner returns a dsig.Signer configured for this identity provider.
+func (idp *IdentityProvider) getSigner() (*dsig.Signer, error) {
 	idp.signerMu.RLock()
 	s := idp.signer
 	idp.signerMu.RUnlock()
@@ -225,7 +225,7 @@ func (idp *IdentityProvider) Signer() (*dsig.Signer, error) {
 }
 
 func (idp *IdentityProvider) signElement(el *xmltree.Element) (*xmltree.Element, error) {
-	signer, err := idp.Signer()
+	signer, err := idp.getSigner()
 	if err != nil {
 		return nil, err
 	}

@@ -66,7 +66,7 @@ func (sp *ServiceProvider) ValidateEncodedLogoutRequestPOST(ctx context.Context,
 		}
 	}
 
-	decodedRequest, err := saml2.LogoutRequestFromElement(el)
+	decodedRequest, err := logoutRequestFromElement(el)
 	if err != nil {
 		return nil, fmt.Errorf("unable to unmarshal logout request: %v", err)
 	}

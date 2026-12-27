@@ -23,8 +23,8 @@ import (
 	"net/url"
 
 	saml2 "github.com/russellhaering/gosaml2/v2"
+	"github.com/russellhaering/gosaml2/v2/internal/uuid"
 	xmltree "github.com/russellhaering/gosaml2/v2/internal/xmltree"
-	"github.com/russellhaering/gosaml2/v2/uuid"
 )
 
 func (sp *ServiceProvider) buildAuthnRequest(includeSig bool) (*xmltree.Document, error) {
@@ -77,7 +77,7 @@ func (sp *ServiceProvider) buildAuthnRequest(includeSig bool) (*xmltree.Document
 
 	// Only POST binding includes <Signature> in <AuthnRequest> (includeSig)
 	if sp.SignAuthnRequests && includeSig {
-		signed, err := sp.SignAuthnRequest(authnRequest)
+		signed, err := sp.signElement(authnRequest)
 		if err != nil {
 			return nil, err
 		}
@@ -90,24 +90,21 @@ func (sp *ServiceProvider) buildAuthnRequest(includeSig bool) (*xmltree.Document
 }
 
 // BuildAuthRequestDocument builds a signed AuthnRequest XML document.
-func (sp *ServiceProvider) BuildAuthRequestDocument() (*xmltree.Document, error) {
-	return sp.buildAuthnRequest(true)
+func (sp *ServiceProvider) BuildAuthRequestDocument() (*saml2.Document, error) {
+	return exportDocument(sp.buildAuthnRequest(true))
 }
 
 // BuildAuthRequestDocumentNoSig builds an AuthnRequest XML document without
 // an embedded signature. Use this for the HTTP-Redirect binding, where
 // the signature is applied to the query string instead.
-func (sp *ServiceProvider) BuildAuthRequestDocumentNoSig() (*xmltree.Document, error) {
-	return sp.buildAuthnRequest(false)
+func (sp *ServiceProvider) BuildAuthRequestDocumentNoSig() (*saml2.Document, error) {
+	return exportDocument(sp.buildAuthnRequest(false))
 }
 
-// SignAuthnRequest takes a document, builds a signature, creates another document
-// and inserts the signature in it. According to the schema, the position of the
-// signature is right after the Issuer [1] then all other children.
-//
-// [1] https://docs.oasis-open.org/security/saml/v2.0/saml-schema-protocol-2.0.xsd
-func (sp *ServiceProvider) SignAuthnRequest(el *xmltree.Element) (*xmltree.Element, error) {
-	signer, err := sp.Signer()
+// signElement signs a message and places the Signature right after the Issuer,
+// where the SAML schema requires it. SignEnveloped appends it as the last child.
+func (sp *ServiceProvider) signElement(el *xmltree.Element) (*xmltree.Element, error) {
+	signer, err := sp.getSigner()
 	if err != nil {
 		return nil, err
 	}
@@ -116,24 +113,31 @@ func (sp *ServiceProvider) SignAuthnRequest(el *xmltree.Element) (*xmltree.Eleme
 		return nil, err
 	}
 
-	// SignEnveloped appends the signature as the last child.
-	// Per the SAML schema, signature must come right after the Issuer.
-	// Rearrange: [issuer, sig, ...rest]
 	children := signed.ChildElements()
 	if len(children) >= 2 {
-		// Find the Signature element (last child added by SignEnveloped)
 		sigEl := children[len(children)-1]
 		signed.RemoveChild(sigEl)
 
-		// Rebuild: issuer first, then sig, then rest
 		var newChildren []xmltree.Token
-		newChildren = append(newChildren, signed.Child[0])     // issuer
-		newChildren = append(newChildren, sigEl)               // signature
-		newChildren = append(newChildren, signed.Child[1:]...) // rest
+		newChildren = append(newChildren, signed.Child[0]) // issuer
+		newChildren = append(newChildren, sigEl)
+		newChildren = append(newChildren, signed.Child[1:]...)
 		signed.Child = newChildren
 	}
 
 	return signed, nil
+}
+
+// exportDocument serializes a message for use outside the library.
+func exportDocument(doc *xmltree.Document, err error) (*saml2.Document, error) {
+	if err != nil {
+		return nil, err
+	}
+	xml, err := doc.WriteToBytes()
+	if err != nil {
+		return nil, err
+	}
+	return &saml2.Document{ID: doc.Root().SelectAttrValue("ID", ""), XML: xml}, nil
 }
 
 // BuildAuthRequest builds <AuthnRequest> for identity provider
@@ -142,16 +146,11 @@ func (sp *ServiceProvider) BuildAuthRequest() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return doc.WriteToString()
+	return string(doc.XML), nil
 }
 
-func (sp *ServiceProvider) buildAuthURLFromDocument(relayState, binding string, doc *xmltree.Document) (string, error) {
+func (sp *ServiceProvider) buildAuthURLFromDocument(relayState, binding string, doc *saml2.Document) (string, error) {
 	parsedUrl, err := url.Parse(sp.IDPSSOURL)
-	if err != nil {
-		return "", err
-	}
-
-	authnRequest, err := doc.WriteToString()
 	if err != nil {
 		return "", err
 	}
@@ -163,7 +162,7 @@ func (sp *ServiceProvider) buildAuthURLFromDocument(relayState, binding string, 
 		return "", fmt.Errorf("flate NewWriter error: %v", err)
 	}
 
-	_, err = fw.Write([]byte(authnRequest))
+	_, err = fw.Write(doc.XML)
 	if err != nil {
 		return "", fmt.Errorf("flate.Writer Write error: %v", err)
 	}
@@ -183,7 +182,7 @@ func (sp *ServiceProvider) buildAuthURLFromDocument(relayState, binding string, 
 
 	if sp.SignAuthnRequests && binding == saml2.BindingHttpRedirect {
 		// Sign URL encoded query (see Section 3.4.4.1 DEFLATE Encoding of saml-bindings-2.0-os.pdf)
-		signer, err := sp.Signer()
+		signer, err := sp.getSigner()
 		if err != nil {
 			return "", fmt.Errorf("unable to get signer: %v", err)
 		}
@@ -203,30 +202,20 @@ func (sp *ServiceProvider) buildAuthURLFromDocument(relayState, binding string, 
 	return parsedUrl.String(), nil
 }
 
-// BuildAuthURLFromDocument builds a redirect URL for the HTTP-POST binding
-// from a pre-built AuthnRequest document.
-func (sp *ServiceProvider) BuildAuthURLFromDocument(relayState string, doc *xmltree.Document) (string, error) {
-	return sp.buildAuthURLFromDocument(relayState, saml2.BindingHttpPost, doc)
-}
-
 // BuildAuthURLRedirect builds a redirect URL for the HTTP-Redirect binding
 // from a pre-built AuthnRequest document. If SignAuthnRequests is true, the
 // query string is signed per the SAML redirect binding specification.
-func (sp *ServiceProvider) BuildAuthURLRedirect(relayState string, doc *xmltree.Document) (string, error) {
+func (sp *ServiceProvider) BuildAuthURLRedirect(relayState string, doc *saml2.Document) (string, error) {
 	return sp.buildAuthURLFromDocument(relayState, saml2.BindingHttpRedirect, doc)
 }
 
-func (sp *ServiceProvider) buildAuthBodyPostFromDocument(relayState string, doc *xmltree.Document) ([]byte, error) {
-	reqBuf, err := doc.WriteToBytes()
-	if err != nil {
-		return nil, err
-	}
-	return saml2.BuildPOSTForm(sp.IDPSSOURL, "SAMLRequest", base64.StdEncoding.EncodeToString(reqBuf), relayState)
+func (sp *ServiceProvider) buildAuthBodyPostFromDocument(relayState string, doc *saml2.Document) ([]byte, error) {
+	return saml2.BuildPOSTForm(sp.IDPSSOURL, "SAMLRequest", base64.StdEncoding.EncodeToString(doc.XML), relayState)
 }
 
 // BuildAuthBodyPost builds the POST body to be sent to IDP.
 func (sp *ServiceProvider) BuildAuthBodyPost(relayState string) ([]byte, error) {
-	var doc *xmltree.Document
+	var doc *saml2.Document
 	var err error
 
 	if sp.SignAuthnRequests {
@@ -244,30 +233,62 @@ func (sp *ServiceProvider) BuildAuthBodyPost(relayState string) ([]byte, error) 
 
 // BuildAuthBodyPostFromDocument builds the POST body to be sent to IDP.
 // It takes the AuthnRequest xml as input.
-func (sp *ServiceProvider) BuildAuthBodyPostFromDocument(relayState string, doc *xmltree.Document) ([]byte, error) {
+func (sp *ServiceProvider) BuildAuthBodyPostFromDocument(relayState string, doc *saml2.Document) ([]byte, error) {
 	return sp.buildAuthBodyPostFromDocument(relayState, doc)
 }
 
-// BuildAuthURL builds redirect URL to be sent to principal
+// BuildAuthURL builds an AuthnRequest and returns the URL that sends it to the
+// identity provider over the HTTP-Redirect binding. If SignAuthnRequests is
+// set, the signature is in the query string, as that binding requires.
+//
+// The request's ID is not returned. To correlate the response with it, use
+// AuthRedirect, or BuildAuthRequestDocumentNoSig and BuildAuthURLRedirect.
 func (sp *ServiceProvider) BuildAuthURL(relayState string) (string, error) {
-	doc, err := sp.BuildAuthRequestDocument()
+	doc, err := sp.BuildAuthRequestDocumentNoSig()
 	if err != nil {
 		return "", err
 	}
-	return sp.BuildAuthURLFromDocument(relayState, doc)
+	return sp.BuildAuthURLRedirect(relayState, doc)
 }
 
-// AuthRedirect takes a ResponseWriter and Request from an http interaction and
-// redirects to the ServiceProvider's configured IdP, including the
-// relayState provided, if any.
-func (sp *ServiceProvider) AuthRedirect(w http.ResponseWriter, r *http.Request, relayState string) (err error) {
-	url, err := sp.BuildAuthURL(relayState)
+// AuthRedirect sends the user to the identity provider with a new AuthnRequest
+// and the relayState, if any. It redirects, or responds with a form that
+// submits itself if IDPSSOBinding is HTTP-POST. If RequestTracker is set, it
+// stores the request's ID so that the response is accepted.
+func (sp *ServiceProvider) AuthRedirect(w http.ResponseWriter, r *http.Request, relayState string) error {
+	post := sp.IDPSSOBinding == saml2.BindingHttpPost
+
+	// Only the HTTP-POST binding carries the signature in the XML.
+	doc, err := exportDocument(sp.buildAuthnRequest(post))
 	if err != nil {
 		return err
 	}
 
-	http.Redirect(w, r, url, http.StatusFound)
-	return nil
+	var form []byte
+	var url string
+	if post {
+		form, err = sp.BuildAuthBodyPostFromDocument(relayState, doc)
+	} else {
+		url, err = sp.BuildAuthURLRedirect(relayState, doc)
+	}
+	if err != nil {
+		return err
+	}
+
+	if sp.RequestTracker != nil {
+		if err := sp.RequestTracker.StoreRequest(r.Context(), doc.ID); err != nil {
+			return fmt.Errorf("unable to store request ID: %w", err)
+		}
+	}
+
+	if !post {
+		http.Redirect(w, r, url, http.StatusFound)
+		return nil
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, err = w.Write(form)
+	return err
 }
 
 func (sp *ServiceProvider) buildLogoutRequest(includeSig bool, nameID string, sessionIndex string) (*xmltree.Document, error) {
@@ -294,15 +315,18 @@ func (sp *ServiceProvider) buildLogoutRequest(includeSig bool, nameID string, se
 
 	nameIdEl := logoutRequest.CreateElement("saml:NameID")
 	nameIdEl.SetText(nameID)
-	nameIdEl.CreateAttr("Format", sp.NameIDFormat)
+	if sp.NameIDFormat != "" {
+		nameIdEl.CreateAttr("Format", sp.NameIDFormat)
+	}
 
-	nameIdEl = logoutRequest.CreateElement("samlp:SessionIndex")
-	nameIdEl.SetText(sessionIndex)
+	if sessionIndex != "" {
+		logoutRequest.CreateElement("samlp:SessionIndex").SetText(sessionIndex)
+	}
 
 	doc := xmltree.NewDocument()
 
 	if includeSig {
-		signed, err := sp.SignLogoutRequest(logoutRequest)
+		signed, err := sp.signElement(logoutRequest)
 		if err != nil {
 			return nil, err
 		}
@@ -315,74 +339,36 @@ func (sp *ServiceProvider) buildLogoutRequest(includeSig bool, nameID string, se
 	return doc, nil
 }
 
-// SignLogoutRequest signs a LogoutRequest element, placing the Signature
-// element after the Issuer per the SAML schema.
-func (sp *ServiceProvider) SignLogoutRequest(el *xmltree.Element) (*xmltree.Element, error) {
-	signer, err := sp.Signer()
-	if err != nil {
-		return nil, err
-	}
-	signed, err := signer.SignEnveloped(el)
-	if err != nil {
-		return nil, err
-	}
-
-	// SignEnveloped appends the signature as the last child.
-	// Per the SAML schema, signature must come right after the Issuer.
-	children := signed.ChildElements()
-	if len(children) >= 2 {
-		sigEl := children[len(children)-1]
-		signed.RemoveChild(sigEl)
-
-		var newChildren []xmltree.Token
-		newChildren = append(newChildren, signed.Child[0])
-		newChildren = append(newChildren, sigEl)
-		newChildren = append(newChildren, signed.Child[1:]...)
-		signed.Child = newChildren
-	}
-
-	return signed, nil
-}
-
 // BuildLogoutRequestDocumentNoSig builds a LogoutRequest XML document without
 // an embedded signature.
-func (sp *ServiceProvider) BuildLogoutRequestDocumentNoSig(nameID string, sessionIndex string) (*xmltree.Document, error) {
-	return sp.buildLogoutRequest(false, nameID, sessionIndex)
+func (sp *ServiceProvider) BuildLogoutRequestDocumentNoSig(nameID string, sessionIndex string) (*saml2.Document, error) {
+	return exportDocument(sp.buildLogoutRequest(false, nameID, sessionIndex))
 }
 
 // BuildLogoutRequestDocument builds a signed LogoutRequest XML document.
-func (sp *ServiceProvider) BuildLogoutRequestDocument(nameID string, sessionIndex string) (*xmltree.Document, error) {
-	return sp.buildLogoutRequest(true, nameID, sessionIndex)
+func (sp *ServiceProvider) BuildLogoutRequestDocument(nameID string, sessionIndex string) (*saml2.Document, error) {
+	return exportDocument(sp.buildLogoutRequest(true, nameID, sessionIndex))
 }
 
 // BuildLogoutBodyPostFromDocument builds the POST body to be sent to IDP.
 // It takes the LogoutRequest xml as input.
-func (sp *ServiceProvider) BuildLogoutBodyPostFromDocument(relayState string, doc *xmltree.Document) ([]byte, error) {
+func (sp *ServiceProvider) BuildLogoutBodyPostFromDocument(relayState string, doc *saml2.Document) ([]byte, error) {
 	return sp.buildLogoutBodyPostFromDocument(relayState, doc)
 }
 
-func (sp *ServiceProvider) buildLogoutBodyPostFromDocument(relayState string, doc *xmltree.Document) ([]byte, error) {
-	reqBuf, err := doc.WriteToBytes()
-	if err != nil {
-		return nil, err
-	}
-	return saml2.BuildPOSTForm(sp.IDPSLOURL, "SAMLRequest", base64.StdEncoding.EncodeToString(reqBuf), relayState)
+func (sp *ServiceProvider) buildLogoutBodyPostFromDocument(relayState string, doc *saml2.Document) ([]byte, error) {
+	return saml2.BuildPOSTForm(sp.IDPSLOURL, "SAMLRequest", base64.StdEncoding.EncodeToString(doc.XML), relayState)
 }
 
 // BuildLogoutURLRedirect builds a redirect URL for the HTTP-Redirect binding
 // from a pre-built LogoutRequest document. If signing is configured, the
 // query string is signed.
-func (sp *ServiceProvider) BuildLogoutURLRedirect(relayState string, doc *xmltree.Document) (string, error) {
+func (sp *ServiceProvider) BuildLogoutURLRedirect(relayState string, doc *saml2.Document) (string, error) {
 	return sp.buildLogoutURLFromDocument(relayState, saml2.BindingHttpRedirect, doc)
 }
 
-func (sp *ServiceProvider) buildLogoutURLFromDocument(relayState, binding string, doc *xmltree.Document) (string, error) {
+func (sp *ServiceProvider) buildLogoutURLFromDocument(relayState, binding string, doc *saml2.Document) (string, error) {
 	parsedUrl, err := url.Parse(sp.IDPSLOURL)
-	if err != nil {
-		return "", err
-	}
-
-	logoutRequest, err := doc.WriteToString()
 	if err != nil {
 		return "", err
 	}
@@ -394,7 +380,7 @@ func (sp *ServiceProvider) buildLogoutURLFromDocument(relayState, binding string
 		return "", fmt.Errorf("flate NewWriter error: %v", err)
 	}
 
-	_, err = fw.Write([]byte(logoutRequest))
+	_, err = fw.Write(doc.XML)
 	if err != nil {
 		return "", fmt.Errorf("flate.Writer Write error: %v", err)
 	}
@@ -414,7 +400,7 @@ func (sp *ServiceProvider) buildLogoutURLFromDocument(relayState, binding string
 
 	if binding == saml2.BindingHttpRedirect {
 		// Sign URL encoded query (see Section 3.4.4.1 DEFLATE Encoding of saml-bindings-2.0-os.pdf)
-		signer, err := sp.Signer()
+		signer, err := sp.getSigner()
 		if err != nil {
 			return "", fmt.Errorf("unable to get signer: %v", err)
 		}

@@ -279,8 +279,8 @@ func (sp *ServiceProvider) GetSigningCertBytes() ([]byte, error) {
 	return ks.Cert, nil
 }
 
-// Signer returns a dsig.Signer configured for this service provider.
-func (sp *ServiceProvider) Signer() (*dsig.Signer, error) {
+// getSigner returns a dsig.Signer configured for this service provider.
+func (sp *ServiceProvider) getSigner() (*dsig.Signer, error) {
 	sp.signerMu.RLock()
 	s := sp.signer
 	sp.signerMu.RUnlock()

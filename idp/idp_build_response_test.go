@@ -51,8 +51,7 @@ func TestBuildResponseDocument(t *testing.T) {
 	require.Equal(t, "https://sp.test/acs", acsURL)
 	require.NotNil(t, doc)
 
-	xmlStr, err := doc.WriteToString()
-	require.NoError(t, err)
+	xmlStr := string(doc.XML)
 	require.Contains(t, xmlStr, "user@example.com")
 	require.Contains(t, xmlStr, saml2.StatusCodeSuccess)
 }
@@ -105,8 +104,7 @@ func TestBuildErrorResponseDocument(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, doc)
 
-	xmlStr, err := doc.WriteToString()
-	require.NoError(t, err)
+	xmlStr := string(doc.XML)
 	require.Contains(t, xmlStr, saml2.StatusCodeRequester)
 	require.Contains(t, xmlStr, "_req123")
 }
@@ -184,8 +182,7 @@ func TestResponseRoundtrip(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "https://sp.test/acs", acsURL)
 
-	docBytes, err := doc.WriteToBytes()
-	require.NoError(t, err)
+	docBytes := doc.XML
 
 	encodedResponse := base64.StdEncoding.EncodeToString(docBytes)
 
@@ -255,8 +252,7 @@ func TestResponseRoundtrip_SignedAssertions(t *testing.T) {
 	doc, _, err := idpInst.BuildResponseDocument("https://sp.test/metadata", params)
 	require.NoError(t, err)
 
-	docBytes, err := doc.WriteToBytes()
-	require.NoError(t, err)
+	docBytes := doc.XML
 
 	encodedResponse := base64.StdEncoding.EncodeToString(docBytes)
 
@@ -323,8 +319,7 @@ func TestResponseRoundtrip_BothSigned(t *testing.T) {
 	doc, _, err := idpInst.BuildResponseDocument("https://sp.test/metadata", params)
 	require.NoError(t, err)
 
-	docBytes, err := doc.WriteToBytes()
-	require.NoError(t, err)
+	docBytes := doc.XML
 
 	encodedResponse := base64.StdEncoding.EncodeToString(docBytes)
 
@@ -384,8 +379,7 @@ func TestResponseRoundtrip_WithInResponseTo(t *testing.T) {
 	doc, _, err := idpInst.BuildResponseDocument("https://sp.test/metadata", params)
 	require.NoError(t, err)
 
-	docBytes, err := doc.WriteToBytes()
-	require.NoError(t, err)
+	docBytes := doc.XML
 
 	encodedResponse := base64.StdEncoding.EncodeToString(docBytes)
 

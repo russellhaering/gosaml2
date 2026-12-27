@@ -21,6 +21,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/russellhaering/gosaml2/v2/internal/samlxml"
+
 	"github.com/russellhaering/gosaml2/v2/internal/testutil/require"
 	xmltree "github.com/russellhaering/gosaml2/v2/internal/xmltree"
 	"github.com/russellhaering/gosaml2/v2/types"
@@ -54,7 +56,7 @@ func TestMetadataExtractEquivalence(t *testing.T) {
 			continue
 		}
 
-		got, err := types.EntityDescriptorFromElement(doc.Root())
+		got, err := samlxml.EntityDescriptorFromElement(doc.Root())
 		require.NoError(t, err, "%s", path)
 
 		require.EqualValues(t, &want, got, "%s: metadata extractor diverges from encoding/xml", path)

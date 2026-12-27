@@ -149,19 +149,19 @@ func TestIdentityProvider_LookupSP_NoProviders(t *testing.T) {
 func TestIdentityProvider_Signer(t *testing.T) {
 	idp, _ := testIdentityProvider(t)
 
-	signer, err := idp.Signer()
+	signer, err := idp.getSigner()
 	require.NoError(t, err)
 	require.NotNil(t, signer)
 
 	// Second call should return cached signer
-	signer2, err := idp.Signer()
+	signer2, err := idp.getSigner()
 	require.NoError(t, err)
 	require.Same(t, signer, signer2)
 }
 
 func TestIdentityProvider_Signer_NoKeyStore(t *testing.T) {
 	idp := &IdentityProvider{}
-	_, err := idp.Signer()
+	_, err := idp.getSigner()
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "no signing key store")
 }

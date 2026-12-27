@@ -203,8 +203,7 @@ func TestValidateEncodedAuthnRequestRedirect_SPBuildsAndIdPParses(t *testing.T) 
 	doc, err := spInst.BuildAuthRequestDocumentNoSig()
 	require.NoError(t, err)
 
-	xmlStr, err := doc.WriteToString()
-	require.NoError(t, err)
+	xmlStr := string(doc.XML)
 
 	// Encode as redirect (DEFLATE + base64)
 	encoded := encodeAuthnRequestRedirect(xmlStr)

@@ -39,6 +39,7 @@ import (
 	"time"
 
 	saml2 "github.com/russellhaering/gosaml2/v2"
+	"github.com/russellhaering/gosaml2/v2/internal/testutil/samltest"
 	dsig "github.com/russellhaering/gosaml2/v2/internal/xmldsig"
 	xmltree "github.com/russellhaering/gosaml2/v2/internal/xmltree"
 	spkg "github.com/russellhaering/gosaml2/v2/sp"
@@ -863,7 +864,7 @@ func FuzzEncryptedAssertionRoundTrip(f *testing.F) {
 		}
 
 		// Must not panic on any plaintext content.
-		_, _ = ea.Decrypt(km.tlsCert)
+		_, _ = samltest.DecryptAssertion(ea, km.tlsCert)
 	})
 }
 

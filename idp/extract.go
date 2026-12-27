@@ -88,6 +88,8 @@ func receivedLogoutRequestFromElement(el *xmltree.Element) (*ReceivedLogoutReque
 	}
 	if nameID != nil {
 		req.NameID.Format = nameID.SelectAttrValue("Format", "")
+		req.NameID.NameQualifier = nameID.SelectAttrValue("NameQualifier", "")
+		req.NameID.SPNameQualifier = nameID.SelectAttrValue("SPNameQualifier", "")
 		req.NameID.Value = nameID.Text()
 	}
 	si, err := el.SingleElement("SessionIndex")

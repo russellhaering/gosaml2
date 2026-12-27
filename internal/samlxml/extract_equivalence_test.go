@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package types
+package samlxml
 
 import (
 	"encoding/xml"
@@ -21,6 +21,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/russellhaering/gosaml2/v2/types"
 
 	"github.com/russellhaering/gosaml2/v2/internal/testutil/require"
 	xmltree "github.com/russellhaering/gosaml2/v2/internal/xmltree"
@@ -79,7 +81,7 @@ func normalizeWhitespace(v reflect.Value) {
 func corpusResponseFiles(t *testing.T) []string {
 	t.Helper()
 	var out []string
-	matches, err := filepath.Glob("../testdata/corpus/*/*.xml")
+	matches, err := filepath.Glob("../../testdata/corpus/*/*.xml")
 	require.NoError(t, err)
 	for _, m := range matches {
 		if strings.Contains(m, "_hostile") {
@@ -87,7 +89,7 @@ func corpusResponseFiles(t *testing.T) []string {
 		}
 		out = append(out, m)
 	}
-	more, _ := filepath.Glob("../testdata/*.xml")
+	more, _ := filepath.Glob("../../testdata/*.xml")
 	out = append(out, more...)
 	require.NotEmpty(t, out)
 	return out
@@ -95,16 +97,16 @@ func corpusResponseFiles(t *testing.T) []string {
 
 // normalizeForCompare erases the two intentional extractor/encoding-xml
 // differences so the rest of the struct can be compared exactly.
-func normalizeResponse(r *Response) {
+func normalizeResponse(r *types.Response) {
 	for ai := range r.Assertions {
 		normalizeAssertion(&r.Assertions[ai])
 	}
 }
 
-func normalizeAssertion(a *Assertion) {
+func normalizeAssertion(a *types.Assertion) {
 	if a.Signature != nil {
 		// Both implementations populate this; the bytes differ by design.
-		a.Signature = &Signature{}
+		a.Signature = &types.Signature{}
 	}
 	for si := range a.AttributeStatements {
 		for ai := range a.AttributeStatements[si].Attributes {
@@ -131,7 +133,7 @@ func TestExtractEquivalence_Response(t *testing.T) {
 		}
 
 		// encoding/xml reference.
-		var want Response
+		var want types.Response
 		if err := xml.Unmarshal(data, &want); err != nil {
 			continue // if stdlib can't parse it, it's not a fair comparison
 		}
@@ -163,7 +165,7 @@ func TestExtractEquivalence_Assertion(t *testing.T) {
 			continue
 		}
 
-		var want Assertion
+		var want types.Assertion
 		if err := xml.Unmarshal(data, &want); err != nil {
 			continue
 		}
@@ -194,7 +196,7 @@ func TestExtractEquivalence_Metadata_LogoutResponses(t *testing.T) {
 			continue
 		}
 
-		var want LogoutResponse
+		var want types.LogoutResponse
 		if err := xml.Unmarshal(data, &want); err != nil {
 			continue
 		}

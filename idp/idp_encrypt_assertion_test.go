@@ -25,6 +25,7 @@ import (
 
 	saml2 "github.com/russellhaering/gosaml2/v2"
 	"github.com/russellhaering/gosaml2/v2/internal/testutil/require"
+	"github.com/russellhaering/gosaml2/v2/internal/testutil/samltest"
 	"github.com/russellhaering/gosaml2/v2/sp"
 	"github.com/russellhaering/gosaml2/v2/types"
 )
@@ -112,8 +113,7 @@ func testEncryptionRoundtrip(t *testing.T, algorithm string) {
 	doc, _, err := idpInst.BuildResponseDocument("https://sp.test/metadata", params)
 	require.NoError(t, err)
 
-	docBytes, err := doc.WriteToBytes()
-	require.NoError(t, err)
+	docBytes := doc.XML
 
 	encodedResponse := base64.StdEncoding.EncodeToString(docBytes)
 
@@ -167,8 +167,7 @@ func TestEncryptionRoundtrip_DirectDecryptBytes(t *testing.T) {
 	doc, _, err := idpInst.BuildResponseDocument("https://sp.test/metadata", params)
 	require.NoError(t, err)
 
-	docBytes, err := doc.WriteToBytes()
-	require.NoError(t, err)
+	docBytes := doc.XML
 
 	// Parse the response XML manually
 	var response types.Response
@@ -187,7 +186,7 @@ func TestEncryptionRoundtrip_DirectDecryptBytes(t *testing.T) {
 	require.Contains(t, string(plaintext), "direct-decrypt@example.com")
 
 	// Also test Decrypt() which unmarshals
-	assertion, err := response.EncryptedAssertions[0].Decrypt(tlsCert)
+	assertion, err := samltest.DecryptAssertion(&response.EncryptedAssertions[0], tlsCert)
 	require.NoError(t, err)
 	require.Equal(t, "direct-decrypt@example.com", assertion.Subject.NameID.Value)
 }

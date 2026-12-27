@@ -106,7 +106,8 @@ func main() {
 		}
 
 		// In production, authenticate the user here (check session, show
-		// login form, etc.). For this demo, we use a hardcoded identity.
+		// login form, etc.), honoring reqInfo.ForceAuthn and
+		// reqInfo.IsPassive. For this demo, we use a hardcoded identity.
 		params := &idp.AssertionParams{
 			NameID:       "demo-user@example.com",
 			InResponseTo: reqInfo.ID,

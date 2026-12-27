@@ -13,17 +13,13 @@
 // limitations under the License.
 
 // demo is a minimal SAML Service Provider example. It authenticates users
-// against an Okta IdP using the HTTP-Redirect binding and displays the
-// returned assertion attributes.
+// against an Okta IdP and displays the returned assertion attributes.
 package main
 
 import (
-	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
-	"encoding/base64"
-	"encoding/xml"
 	"fmt"
 	"io"
 	"log"
@@ -33,7 +29,6 @@ import (
 
 	saml2 "github.com/russellhaering/gosaml2/v2"
 	"github.com/russellhaering/gosaml2/v2/sp"
-	"github.com/russellhaering/gosaml2/v2/types"
 )
 
 // idpMetadataURL is where this demo reads its IdP metadata from.
@@ -71,27 +66,9 @@ func main() {
 	}
 
 	// Step 2: Parse IdP metadata to extract SSO URLs and signing certificates.
-	metadata := &types.EntityDescriptor{}
-	if err := xml.Unmarshal(rawMetadata, metadata); err != nil {
+	metadata, err := saml2.ParseEntityDescriptor(rawMetadata)
+	if err != nil {
 		log.Fatalf("Error parsing IdP metadata: %v", err)
-	}
-
-	var idpCerts []*x509.Certificate
-	for _, kd := range metadata.IDPSSODescriptor.KeyDescriptors {
-		for idx, xcert := range kd.KeyInfo.X509Data.X509Certificates {
-			if xcert.Data == "" {
-				log.Fatalf("Metadata certificate(%d) must not be empty", idx)
-			}
-			certData, err := base64.StdEncoding.DecodeString(xcert.Data)
-			if err != nil {
-				log.Fatalf("Error decoding certificate(%d): %v", idx, err)
-			}
-			idpCert, err := x509.ParseCertificate(certData)
-			if err != nil {
-				log.Fatalf("Error parsing certificate(%d): %v", idx, err)
-			}
-			idpCerts = append(idpCerts, idpCert)
-		}
 	}
 
 	// Step 3: Generate a random signing key for this demo. In production,
@@ -100,13 +77,10 @@ func main() {
 
 	// Step 4: Configure the Service Provider.
 	s := &sp.ServiceProvider{
-		IDPSSOURL:         metadata.IDPSSODescriptor.SingleSignOnServices[0].Location,
-		IDPEntityID:       metadata.EntityID,
 		EntityID:          "http://example.com/saml/acs/example",
 		ACSURL:            "http://localhost:8080/v1/_saml_callback",
 		SignAuthnRequests: true,
 		AudienceURIs:      []string{"http://example.com/saml/acs/example"},
-		IDPCertificates:   idpCerts,
 		SPKeyStore:        randomKeyStore,
 		// RequestTracker enables InResponseTo validation to prevent replay
 		// attacks. Entries expire after 5 minutes.
@@ -116,14 +90,27 @@ func main() {
 		ClockSkew: 30 * time.Second,
 	}
 
-	// Step 5: Handle the SAML callback (ACS endpoint).
+	if err := s.ConfigureFromMetadata(metadata); err != nil {
+		log.Fatalf("Error configuring the service provider: %v", err)
+	}
+
+	// Step 5: Start a login. AuthRedirect stores the request's ID in the
+	// RequestTracker, which is what allows the response to be accepted.
+	http.HandleFunc("/login", func(rw http.ResponseWriter, req *http.Request) {
+		if err := s.AuthRedirect(rw, req, ""); err != nil {
+			log.Printf("Error starting login: %v", err)
+			http.Error(rw, "Internal Server Error", http.StatusInternalServerError)
+		}
+	})
+
+	// Step 6: Handle the SAML callback (ACS endpoint).
 	http.HandleFunc("/v1/_saml_callback", func(rw http.ResponseWriter, req *http.Request) {
 		if err := req.ParseForm(); err != nil {
 			rw.WriteHeader(http.StatusBadRequest)
 			return
 		}
 
-		assertionInfo, err := s.RetrieveAssertionInfo(context.Background(), req.FormValue("SAMLResponse"))
+		assertionInfo, err := s.RetrieveAssertionInfo(req.Context(), req.FormValue("SAMLResponse"))
 		if err != nil {
 			log.Printf("SAML validation error: %v", err)
 			rw.WriteHeader(http.StatusForbidden)
@@ -137,14 +124,8 @@ func main() {
 		}
 	})
 
-	// Step 6: Build the SSO URL and start the server.
-	fmt.Println("Visit this URL to authenticate:")
-	authURL, err := s.BuildAuthURL("")
-	if err != nil {
-		log.Fatalf("Error building auth URL: %v", err)
-	}
-	fmt.Println(authURL)
-
+	// Step 7: Start the server.
+	fmt.Println("Visit http://localhost:8080/login to authenticate")
 	fmt.Printf("  SP ACS URL      : %s\n", s.ACSURL)
 
 	if err := http.ListenAndServe(":8080", nil); err != nil {

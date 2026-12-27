@@ -17,6 +17,8 @@ package saml2
 import (
 	"fmt"
 
+	"github.com/russellhaering/gosaml2/v2/internal/samlxml"
+
 	xmltree "github.com/russellhaering/gosaml2/v2/internal/xmltree"
 	"github.com/russellhaering/gosaml2/v2/types"
 )
@@ -29,7 +31,7 @@ func ParseEntityDescriptor(data []byte) (*types.EntityDescriptor, error) {
 	if err != nil {
 		return nil, fmt.Errorf("error parsing entity descriptor: %w", err)
 	}
-	ed, err := types.EntityDescriptorFromElement(doc.Root())
+	ed, err := samlxml.EntityDescriptorFromElement(doc.Root())
 	if err != nil {
 		return nil, fmt.Errorf("error parsing entity descriptor: %w", err)
 	}

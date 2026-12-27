@@ -99,8 +99,7 @@ func TestBuildLogoutResponseDocument(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, doc)
 
-	xmlStr, err := doc.WriteToString()
-	require.NoError(t, err)
+	xmlStr := string(doc.XML)
 	require.Contains(t, xmlStr, saml2.StatusCodeSuccess)
 	require.Contains(t, xmlStr, "_logout123")
 	require.Contains(t, xmlStr, "https://sp.test/slo")
@@ -131,8 +130,7 @@ func TestBuildLogoutRequestDocument(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, doc)
 
-	xmlStr, err := doc.WriteToString()
-	require.NoError(t, err)
+	xmlStr := string(doc.XML)
 	require.Contains(t, xmlStr, "user@example.com")
 	require.Contains(t, xmlStr, saml2.NameIdFormatEmailAddress)
 	require.Contains(t, xmlStr, "_session123")
@@ -157,7 +155,6 @@ func TestBuildLogoutRequestDocument_NoSLOURL(t *testing.T) {
 	require.NotNil(t, doc)
 
 	// Should still build, just without Destination attribute
-	xmlStr, err := doc.WriteToString()
-	require.NoError(t, err)
+	xmlStr := string(doc.XML)
 	require.Contains(t, xmlStr, "user@example.com")
 }

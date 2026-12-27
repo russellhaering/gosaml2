@@ -21,9 +21,9 @@ import (
 	"time"
 
 	saml2 "github.com/russellhaering/gosaml2/v2"
+	"github.com/russellhaering/gosaml2/v2/internal/uuid"
 	xmltree "github.com/russellhaering/gosaml2/v2/internal/xmltree"
 	"github.com/russellhaering/gosaml2/v2/types"
-	"github.com/russellhaering/gosaml2/v2/uuid"
 )
 
 // AssertionParams contains the parameters for building a SAML assertion.
@@ -43,10 +43,21 @@ type AssertionParams struct {
 	AuthnInstant time.Time
 }
 
+// exportDocument serializes a message for use outside the library.
+func exportDocument(el *xmltree.Element) (*saml2.Document, error) {
+	doc := xmltree.NewDocument()
+	doc.SetRoot(el)
+	xml, err := doc.WriteToBytes()
+	if err != nil {
+		return nil, fmt.Errorf("error serializing message: %w", err)
+	}
+	return &saml2.Document{ID: el.SelectAttrValue("ID", ""), XML: xml}, nil
+}
+
 // BuildResponseDocument builds a SAML Response XML document for the given SP,
 // including a signed assertion with the provided parameters. It returns the
 // document, the resolved ACS URL, and any error.
-func (idp *IdentityProvider) BuildResponseDocument(spEntityID string, params *AssertionParams) (*xmltree.Document, string, error) {
+func (idp *IdentityProvider) BuildResponseDocument(spEntityID string, params *AssertionParams) (*saml2.Document, string, error) {
 	sp, err := idp.lookupSP(spEntityID)
 	if err != nil {
 		return nil, "", err
@@ -113,9 +124,10 @@ func (idp *IdentityProvider) BuildResponseDocument(spEntityID string, params *As
 		}
 	}
 
-	doc := xmltree.NewDocument()
-	doc.SetRoot(responseEl)
-
+	doc, err := exportDocument(responseEl)
+	if err != nil {
+		return nil, "", err
+	}
 	return doc, acsURL, nil
 }
 
@@ -128,18 +140,13 @@ func (idp *IdentityProvider) BuildResponseBodyPost(spEntityID string, params *As
 		return nil, err
 	}
 
-	docBytes, err := doc.WriteToBytes()
-	if err != nil {
-		return nil, fmt.Errorf("error serializing response: %w", err)
-	}
-
-	return saml2.BuildPOSTForm(acsURL, "SAMLResponse", base64.StdEncoding.EncodeToString(docBytes), relayState)
+	return saml2.BuildPOSTForm(acsURL, "SAMLResponse", base64.StdEncoding.EncodeToString(doc.XML), relayState)
 }
 
 // BuildErrorResponseDocument builds a SAML Response document with an error
 // status code (e.g. StatusCodeResponder). Use this to communicate authentication
 // failures back to the SP.
-func (idp *IdentityProvider) BuildErrorResponseDocument(spEntityID, statusCode, inResponseTo, destination string) (*xmltree.Document, error) {
+func (idp *IdentityProvider) BuildErrorResponseDocument(spEntityID, statusCode, inResponseTo, destination string) (*saml2.Document, error) {
 	if _, err := idp.lookupSP(spEntityID); err != nil {
 		return nil, err
 	}
@@ -162,9 +169,7 @@ func (idp *IdentityProvider) BuildErrorResponseDocument(spEntityID, statusCode, 
 		}
 	}
 
-	doc := xmltree.NewDocument()
-	doc.SetRoot(responseEl)
-	return doc, nil
+	return exportDocument(responseEl)
 }
 
 func (idp *IdentityProvider) buildAssertion(sp *SPConfig, params *AssertionParams, acsURL string) *xmltree.Element {

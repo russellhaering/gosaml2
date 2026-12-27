@@ -1,6 +1,9 @@
 # gosaml2
 
-[![Build Status](https://github.com/russellhaering/gosaml2/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/russellhaering/gosaml2/actions/workflows/test.yml?query=branch%3Amain)
+[![Build Status](https://github.com/russellhaering/gosaml2/actions/workflows/test.yml/badge.svg?branch=v2)](https://github.com/russellhaering/gosaml2/actions/workflows/test.yml?query=branch%3Av2)
+> [!NOTE]
+> v2 is in beta. Its API may still change before v2.0.0. The `idp` package is experimental and may change after that too. The previous version, which is still supported, is on the [`main`](https://github.com/russellhaering/gosaml2/tree/main) branch.
+
 [![GoDoc](https://pkg.go.dev/badge/github.com/russellhaering/gosaml2/v2)](https://pkg.go.dev/github.com/russellhaering/gosaml2/v2)
 
 SAML 2.0 library for Go with both **Service Provider** and **Identity Provider** support. Built on a purpose-built strict XML parser and a vendored pure-Go XML digital signatures implementation — no general-purpose XML library is used to parse attacker-reachable input. See [SECURITY.md](SECURITY.md) for the parser's accepted profile and the vulnerability classes it eliminates.
@@ -19,7 +22,7 @@ SAML 2.0 library for Go with both **Service Provider** and **Identity Provider**
 ## Installation
 
 ```
-go get github.com/russellhaering/gosaml2/v2
+go get github.com/russellhaering/gosaml2/v2@v2.0.0-beta.1
 ```
 
 Requires Go 1.23 or later.
@@ -30,19 +33,23 @@ Requires Go 1.23 or later.
 package main
 
 import (
-    "context"
     "fmt"
     "log"
     "net/http"
+    "os"
     "time"
 
     saml2 "github.com/russellhaering/gosaml2/v2"
     "github.com/russellhaering/gosaml2/v2/sp"
-    "github.com/russellhaering/gosaml2/v2/types"
 )
 
 func main() {
-    // Parse your IdP's metadata XML to extract SSO URL and certificates.
+    // Load your IdP's metadata from a source you trust: it decides which
+    // certificates can sign logins.
+    idpMetadataXML, err := os.ReadFile("idp-metadata.xml")
+    if err != nil {
+        log.Fatal(err)
+    }
     ed, err := saml2.ParseEntityDescriptor(idpMetadataXML)
     if err != nil {
         log.Fatal(err)
@@ -52,7 +59,8 @@ func main() {
         EntityID:    "https://my-app.example.com",
         ACSURL:      "https://my-app.example.com/saml/acs",
         AudienceURIs: []string{"https://my-app.example.com"},
-        // Replay prevention (recommended).
+        // Only accept responses to requests that this process sent. Use a
+        // shared implementation if you run more than one instance.
         RequestTracker: sp.NewMemoryRequestTracker(5 * time.Minute),
     }
     // Configure IdP settings from metadata.
@@ -60,39 +68,56 @@ func main() {
         log.Fatal(err)
     }
 
+    // AuthRedirect stores the request's ID in the RequestTracker.
+    http.HandleFunc("/login", func(w http.ResponseWriter, r *http.Request) {
+        if err := s.AuthRedirect(w, r, ""); err != nil {
+            http.Error(w, "Internal Error", http.StatusInternalServerError)
+        }
+    })
+
     http.HandleFunc("/saml/acs", func(w http.ResponseWriter, r *http.Request) {
-        r.ParseForm()
-        info, err := s.RetrieveAssertionInfo(context.Background(), r.FormValue("SAMLResponse"))
+        info, err := s.RetrieveAssertionInfo(r.Context(), r.FormValue("SAMLResponse"))
         if err != nil {
             http.Error(w, "Forbidden", http.StatusForbidden)
             return
         }
         fmt.Fprintf(w, "Hello, %s\n", info.NameID)
     })
+
+    log.Fatal(http.ListenAndServe(":8080", nil))
 }
 ```
 
 ## Quick Start: Identity Provider
 
+The `idp` package is experimental.
+
 ```go
 package main
 
 import (
-    "context"
+    "crypto/tls"
+    "crypto"
     "log"
     "net/http"
 
+    saml2 "github.com/russellhaering/gosaml2/v2"
     "github.com/russellhaering/gosaml2/v2/idp"
-    "github.com/russellhaering/gosaml2/v2/types"
 )
 
 func main() {
+    pair, err := tls.LoadX509KeyPair("idp.crt", "idp.key")
+    if err != nil {
+        log.Fatal(err)
+    }
+    signingKey := &saml2.KeyStore{Signer: pair.PrivateKey.(crypto.Signer), Cert: pair.Certificate[0]}
+
     identity := &idp.IdentityProvider{
         EntityID:       "https://idp.example.com",
         SSOURL:         "https://idp.example.com/sso",
-        SigningKeyStore: signingKey, // *saml2.KeyStore
-        SignResponses:   true,
-        SignAssertions:  true,
+        SigningKeyStore: signingKey,
+        SignResponses:  true,
+        SignAssertions: true,
         ServiceProviders: map[string]*idp.SPConfig{
             "https://sp.example.com": {
                 EntityID: "https://sp.example.com",
@@ -102,12 +127,13 @@ func main() {
     }
 
     http.HandleFunc("/sso", func(w http.ResponseWriter, r *http.Request) {
-        reqInfo, err := identity.ValidateEncodedAuthnRequestPOST(context.Background(), r.FormValue("SAMLRequest"))
+        reqInfo, err := identity.ValidateEncodedAuthnRequestPOST(r.Context(), r.FormValue("SAMLRequest"))
         if err != nil {
             http.Error(w, "Bad Request", http.StatusBadRequest)
             return
         }
-        // Authenticate user, then build response...
+        // Authenticate the user, honoring reqInfo.ForceAuthn and IsPassive,
+        // then build the response.
         body, err := identity.BuildResponseBodyPost(reqInfo.SP.EntityID, &idp.AssertionParams{
             NameID:       "user@example.com",
             InResponseTo: reqInfo.ID,
@@ -117,8 +143,11 @@ func main() {
             http.Error(w, "Internal Error", http.StatusInternalServerError)
             return
         }
+        w.Header().Set("Content-Type", "text/html; charset=utf-8")
         w.Write(body)
     })
+
+    log.Fatal(http.ListenAndServe(":8081", nil))
 }
 ```
 
@@ -137,6 +166,10 @@ gosaml2 v2 is secure by default:
 | Destination on signed logout messages | **Required** (must equal `SLOURL`) | `InsecureAllowMissingLogoutDestination: true` |
 | Conditions (NotBefore/NotOnOrAfter) | **Hard errors** | Not overridable |
 | Audience restriction | **Required** (set `AudienceURIs`) | `InsecureSkipAudienceValidation: true` |
+| Encrypted assertions in unsigned responses | **Rejected** | Not overridable |
+| RSA PKCS#1 v1.5 key transport, 3DES | **Rejected** | Not overridable |
+| Issuing unsigned assertions or logout messages (IdP) | **Refused** | `InsecureAllowUnsigned: true` |
+| Destination on signed logout requests (IdP) | **Required** | `InsecureAllowMissingLogoutDestination: true` |
 | Clock skew tolerance | **60 seconds** | `ClockSkew: duration` |
 
 ## Examples
@@ -144,9 +177,9 @@ gosaml2 v2 is secure by default:
 - [SP example](examples/sp/demo.go) - Service Provider with Okta
 - [IdP example](examples/idp/demo.go) - Identity Provider serving SAML responses
 
-## Migration from v1
+## Migration from v0
 
-See [MIGRATING.md](MIGRATING.md) for a detailed guide on upgrading from gosaml2 v1.
+See [MIGRATING.md](MIGRATING.md) for a detailed guide on upgrading from gosaml2 v0.x. There was no v1.
 
 ## Tested Identity Providers
 

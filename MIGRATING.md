@@ -1,11 +1,18 @@
-# Migrating from gosaml2 v1 to v2
+# Migrating from gosaml2 v0 to v2
 
-This guide covers the breaking changes in gosaml2 v2 and how to update your code.
+This guide covers the breaking changes since gosaml2 v0.13 and how to update your code. There was no v1: Go requires a new import path from v2 on, which is what lets both versions be used in one program while you migrate.
+
+## Before you start: check your IdP
+
+Two identity provider settings that v0 accepted, or accepted with an opt-out, stop logins in v2:
+
+- **Encrypted assertions need a signed response.** This applies to every cipher, and there is no opt-out. (v0.13 refuses only CBC, and has `AllowCBCInUnsignedResponses`.) AD FS and Microsoft Entra ID sign only the assertion by default. For AD FS, run `Set-AdfsRelyingPartyTrust -TargetName "<name>" -SamlResponseSignature MessageAndAssertion`. For Entra ID, set the signing option to "Sign SAML response and assertion".
+- **SHA-1 signatures are rejected** unless `AllowSHA1` is set.
 
 ## Module Path
 
 ```
-// v1
+// v0
 import "github.com/russellhaering/gosaml2"
 
 // v2
@@ -19,7 +26,7 @@ Both versions can coexist in the same project during migration.
 The SP logic moved from the root package into `sp/`, and a new `idp/` package was added:
 
 ```
-// v1 - everything in the root package
+// v0 - everything in the root package
 sp := &saml2.SAMLServiceProvider{...}
 
 // v2 - SP in sp/, shared types in root
@@ -35,7 +42,7 @@ s := &sp.ServiceProvider{...}
 
 The main SP struct was renamed and its fields simplified:
 
-| v1 Field | v2 Field | Notes |
+| v0 Field | v2 Field | Notes |
 |----------|----------|-------|
 | `ServiceProviderIssuer` | `EntityID` | |
 | `IdentityProviderIssuer` | `IDPEntityID` | |
@@ -53,12 +60,12 @@ The main SP struct was renamed and its fields simplified:
 
 ## WarningInfo Removal
 
-In v1, condition violations (expired assertions, audience mismatch) were returned as warnings in `WarningInfo`. Callers had to remember to check them.
+In v0, condition violations (expired assertions, audience mismatch) were returned as warnings in `WarningInfo`. Callers had to remember to check them.
 
 In v2, these are hard errors. There is no `WarningInfo` struct.
 
 ```go
-// v1 - easy to forget the warning check
+// v0 - easy to forget the warning check
 info, err := sp.RetrieveAssertionInfo(encoded)
 if err != nil {
     // handle error
@@ -73,6 +80,8 @@ if err != nil {
     // audience mismatch, expiry, etc. are all errors now
 }
 ```
+
+`AudienceURIs` must be set. If it is empty, every response is rejected unless `InsecureSkipAudienceValidation` is set, and an assertion with no `AudienceRestriction` is always an audience mismatch.
 
 The `OneTimeUse` and `ProxyRestriction` conditions are informational fields on `AssertionInfo` instead.
 
@@ -102,10 +111,10 @@ Available sentinel errors: `ErrExpired`, `ErrNotYetValid`, `ErrAudienceMismatch`
 
 ## context.Context on Public Methods
 
-All validation and request-building methods now take `context.Context` as the first parameter:
+Methods that validate a message now take `context.Context` as the first parameter:
 
 ```go
-// v1
+// v0
 info, err := sp.RetrieveAssertionInfo(encoded)
 
 // v2
@@ -125,19 +134,35 @@ s := &sp.ServiceProvider{
 
 When `RequestTracker` is set and `AllowIDPInitiated` is false (the default), responses without `InResponseTo` are rejected.
 
+The tracker has to be told about each request. `AuthRedirect` does this for you. If you build requests yourself, store the document's ID before sending it:
+
+```go
+doc, err := s.BuildAuthRequestDocumentNoSig()
+if err != nil {
+    return err
+}
+if err := s.RequestTracker.StoreRequest(ctx, doc.ID); err != nil {
+    return err
+}
+url, err := s.BuildAuthURLRedirect(relayState, doc)
+```
+
 For single-instance deployments, use `sp.NewMemoryRequestTracker`. For multi-instance deployments, implement the `RequestTracker` interface against your session store (Redis, database, etc.).
 
 ## Security Defaults That Changed
 
-| Behavior | v1 | v2 |
+| Behavior | v0 | v2 |
 |----------|----|----|
 | SHA-1 signatures | Accepted | Rejected (set `AllowSHA1: true` to allow) |
-| Unsigned logout requests | Silently accepted | Rejected |
 | Condition violations | Warnings | Hard errors |
 | `SkipSignatureValidation` | Named simply | Renamed to `InsecureSkipSignatureValidation` |
 | Assertion version check | Not checked | Must be "2.0" |
-| `SubjectConfirmationData.NotBefore` | Not checked | Validated with clock skew |
-| `LogoutRequest.NotOnOrAfter` | Not checked | Validated with clock skew |
+| Encrypted assertion in an unsigned response | Rejected for CBC | Rejected |
+| Missing `AudienceRestriction` | Warning | Hard error |
+| Responses with no `InResponseTo` (IdP-initiated) | Accepted | Rejected (set `AllowIDPInitiated` and `AssertionReplayCache`) |
+| Logout message age | Not checked | At most 5 minutes (`MaxIssueInstantAge`) |
+| Signed logout message without `Destination` | Accepted | Rejected (set `InsecureAllowMissingLogoutDestination`) |
+| Comments, CDATA and DTDs in messages | Partly accepted | Rejected |
 
 ## Metadata Configuration
 
@@ -166,7 +191,7 @@ if err != nil {
 
 ## Clock Skew
 
-v2 adds a configurable `ClockSkew` field (default: 60 seconds) applied to all time comparisons:
+`ClockSkew` applies to all time comparisons and now defaults to 60 seconds. In v0 it defaulted to zero:
 
 ```go
 s := &sp.ServiceProvider{
@@ -174,6 +199,14 @@ s := &sp.ServiceProvider{
     ClockSkew: 30 * time.Second,
 }
 ```
+
+## Building Messages
+
+Methods that returned an `*etree.Document` now return a `*saml2.Document`, which has the message's `ID` and its serialized `XML`. The methods that took an etree document or element to sign are gone. If you changed the XML between building and sending it, please open an issue describing what you need.
+
+`BuildAuthURL` and `AuthRedirect` now sign the query string, as the HTTP-Redirect binding requires. v0 put the signature inside the XML, which many identity providers ignore or reject. `AuthRedirect` also uses the HTTP-POST binding if `IDPSSOBinding` says so. `BuildAuthURLFromDocument` is replaced by `BuildAuthURLRedirect`.
+
+`types.EncryptedAssertion.Decrypt` is gone. Use `ValidateEncodedResponse`, which decrypts only after checking the response's signature.
 
 ## 3DES Removal
 

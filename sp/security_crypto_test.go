@@ -34,6 +34,7 @@ import (
 
 	saml2 "github.com/russellhaering/gosaml2/v2"
 	"github.com/russellhaering/gosaml2/v2/internal/testutil/require"
+	"github.com/russellhaering/gosaml2/v2/internal/testutil/samltest"
 	"github.com/russellhaering/gosaml2/v2/types"
 )
 
@@ -741,7 +742,7 @@ func TestDecryptsToXXE(t *testing.T) {
 	// But the full Decrypt() path (which re-parses) should handle it safely.
 	// Go's encoding/xml does not process external entities, so the entity
 	// reference will cause an unmarshal error.
-	_, err = ea.Decrypt(tlsCert)
+	_, err = samltest.DecryptAssertion(ea, tlsCert)
 	require.Error(t, err, "XXE payload should fail XML unmarshaling")
 }
 
@@ -762,7 +763,7 @@ func TestDecryptsToBillionLaughs(t *testing.T) {
 	ea := encryptAssertion(t, billionLaughs, &key.PublicKey, certBytes, types.MethodAES128GCM)
 
 	// Decrypt() should fail at XML parsing
-	_, err := ea.Decrypt(tlsCert)
+	_, err := samltest.DecryptAssertion(ea, tlsCert)
 	require.Error(t, err, "Billion laughs bomb should fail XML unmarshaling")
 }
 
@@ -777,7 +778,7 @@ func TestDecryptsToXSWDuplicateAssertions(t *testing.T) {
 
 	ea := encryptAssertion(t, xswPayload, &key.PublicKey, certBytes, types.MethodAES128GCM)
 
-	assertion, err := ea.Decrypt(tlsCert)
+	assertion, err := samltest.DecryptAssertion(ea, tlsCert)
 	require.NoError(t, err)
 	// Only one assertion should be returned
 	require.Equal(t, "_legit", assertion.ID)
@@ -1228,7 +1229,7 @@ func TestDecryptsToNonXMLContent(t *testing.T) {
 	require.NoError(t, err)
 
 	// But Decrypt() should fail at XML unmarshaling
-	_, err = ea.Decrypt(tlsCert)
+	_, err = samltest.DecryptAssertion(ea, tlsCert)
 	require.Error(t, err, "Non-XML content should fail unmarshaling")
 }
 
@@ -1242,7 +1243,7 @@ func TestDecryptsToWrongRootElement(t *testing.T) {
 
 	// Decrypt() unmarshals into Assertion{} - wrong root element means
 	// fields won't populate correctly
-	assertion, err := ea.Decrypt(tlsCert)
+	assertion, err := samltest.DecryptAssertion(ea, tlsCert)
 	if err == nil {
 		// If unmarshal doesn't error, the assertion should have empty/default fields
 		// because the root element doesn't match

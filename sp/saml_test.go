@@ -34,8 +34,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/russellhaering/gosaml2/v2/internal/samlxml"
+
 	saml2 "github.com/russellhaering/gosaml2/v2"
 	"github.com/russellhaering/gosaml2/v2/internal/testutil/require"
+	"github.com/russellhaering/gosaml2/v2/internal/testutil/samltest"
 	xmltree "github.com/russellhaering/gosaml2/v2/internal/xmltree"
 	"github.com/russellhaering/gosaml2/v2/types"
 )
@@ -79,7 +82,7 @@ func TestDecode(t *testing.T) {
 		t.Fatalf("no symmetric key")
 	}
 
-	assertion, err := ea.Decrypt(&cert)
+	assertion, err := samltest.DecryptAssertion(&ea, &cert)
 	if err != nil {
 		t.Fatalf("error decrypting saml data: %v\n", err)
 	}
@@ -91,7 +94,7 @@ func TestDecode(t *testing.T) {
 
 	expectedDoc, err := xmltree.Parse(f2)
 	require.NoError(t, err)
-	expected, err := types.AssertionFromElement(expectedDoc.Root())
+	expected, err := samlxml.AssertionFromElement(expectedDoc.Root())
 	require.NoError(t, err)
 
 	// The extractor populates xsi:type, which encoding/xml never matched
@@ -138,7 +141,7 @@ func signResponse(t *testing.T, resp string, sp *ServiceProvider) string {
 		parent.RemoveChild(sig)
 	}
 
-	signer, err := sp.Signer()
+	signer, err := sp.getSigner()
 	require.NoError(t, err)
 	el, err = signer.SignEnveloped(el)
 	require.NoError(t, err)

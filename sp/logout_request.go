@@ -12,20 +12,21 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package saml2
+package sp
 
 import (
 	"encoding/xml"
 	"fmt"
 	"time"
 
+	saml2 "github.com/russellhaering/gosaml2/v2"
 	xmltree "github.com/russellhaering/gosaml2/v2/internal/xmltree"
 	"github.com/russellhaering/gosaml2/v2/types"
 )
 
-// LogoutRequestFromElement extracts a LogoutRequest from a
+// logoutRequestFromElement extracts a LogoutRequest from a
 // samlp:LogoutRequest element.
-func LogoutRequestFromElement(el *xmltree.Element) (*LogoutRequest, error) {
+func logoutRequestFromElement(el *xmltree.Element) (*saml2.LogoutRequest, error) {
 	if el == nil || el.Tag != "LogoutRequest" {
 		tag := "<nil>"
 		if el != nil {
@@ -34,8 +35,8 @@ func LogoutRequestFromElement(el *xmltree.Element) (*LogoutRequest, error) {
 		return nil, fmt.Errorf("saml: expected element LogoutRequest, got %s", tag)
 	}
 
-	req := &LogoutRequest{
-		XMLName:      xml.Name{Space: SAMLProtocolNamespace, Local: "LogoutRequest"},
+	req := &saml2.LogoutRequest{
+		XMLName:      xml.Name{Space: saml2.SAMLProtocolNamespace, Local: "LogoutRequest"},
 		ID:           el.SelectAttrValue("ID", ""),
 		Version:      el.SelectAttrValue("Version", ""),
 		NotOnOrAfter: el.SelectAttrValue("NotOnOrAfter", ""),
@@ -56,7 +57,7 @@ func LogoutRequestFromElement(el *xmltree.Element) (*LogoutRequest, error) {
 	}
 	if issuer != nil {
 		req.Issuer = &types.Issuer{
-			XMLName: xml.Name{Space: SAMLAssertionNamespace, Local: "Issuer"},
+			XMLName: xml.Name{Space: saml2.SAMLAssertionNamespace, Local: "Issuer"},
 			Value:   issuer.Text(),
 		}
 	}
@@ -66,9 +67,11 @@ func LogoutRequestFromElement(el *xmltree.Element) (*LogoutRequest, error) {
 	}
 	if nameID != nil {
 		req.NameID = &types.NameID{
-			XMLName: xml.Name{Space: SAMLAssertionNamespace, Local: "NameID"},
-			Format:  nameID.SelectAttrValue("Format", ""),
-			Value:   nameID.Text(),
+			XMLName:         xml.Name{Space: saml2.SAMLAssertionNamespace, Local: "NameID"},
+			Format:          nameID.SelectAttrValue("Format", ""),
+			NameQualifier:   nameID.SelectAttrValue("NameQualifier", ""),
+			SPNameQualifier: nameID.SelectAttrValue("SPNameQualifier", ""),
+			Value:           nameID.Text(),
 		}
 	}
 	return req, nil

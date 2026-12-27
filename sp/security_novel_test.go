@@ -1094,7 +1094,7 @@ func TestSecurityNovel_ConcurrentSignerAccess(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			signer, err := sp.Signer()
+			signer, err := sp.getSigner()
 			require.NoError(t, err)
 			require.NotNil(t, signer)
 		}()

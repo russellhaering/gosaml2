@@ -19,8 +19,8 @@ import (
 	"fmt"
 
 	saml2 "github.com/russellhaering/gosaml2/v2"
+	"github.com/russellhaering/gosaml2/v2/internal/uuid"
 	xmltree "github.com/russellhaering/gosaml2/v2/internal/xmltree"
-	"github.com/russellhaering/gosaml2/v2/uuid"
 )
 
 func (sp *ServiceProvider) buildLogoutResponse(statusCodeValue string, reqID string, includeSig bool) (*xmltree.Document, error) {
@@ -53,7 +53,7 @@ func (sp *ServiceProvider) buildLogoutResponse(statusCodeValue string, reqID str
 	doc := xmltree.NewDocument()
 
 	if includeSig {
-		signed, err := sp.SignLogoutResponse(logoutResponse)
+		signed, err := sp.signElement(logoutResponse)
 		if err != nil {
 			return nil, err
 		}
@@ -67,55 +67,22 @@ func (sp *ServiceProvider) buildLogoutResponse(statusCodeValue string, reqID str
 
 // BuildLogoutResponseDocument builds a signed LogoutResponse XML document
 // with the given status code and InResponseTo value.
-func (sp *ServiceProvider) BuildLogoutResponseDocument(status string, reqID string) (*xmltree.Document, error) {
-	return sp.buildLogoutResponse(status, reqID, true)
+func (sp *ServiceProvider) BuildLogoutResponseDocument(status string, reqID string) (*saml2.Document, error) {
+	return exportDocument(sp.buildLogoutResponse(status, reqID, true))
 }
 
 // BuildLogoutResponseDocumentNoSig builds a LogoutResponse XML document
 // without an embedded signature.
-func (sp *ServiceProvider) BuildLogoutResponseDocumentNoSig(status string, reqID string) (*xmltree.Document, error) {
-	return sp.buildLogoutResponse(status, reqID, false)
+func (sp *ServiceProvider) BuildLogoutResponseDocumentNoSig(status string, reqID string) (*saml2.Document, error) {
+	return exportDocument(sp.buildLogoutResponse(status, reqID, false))
 }
 
-// SignLogoutResponse signs a LogoutResponse element, placing the Signature
-// element after the Issuer per the SAML schema.
-func (sp *ServiceProvider) SignLogoutResponse(el *xmltree.Element) (*xmltree.Element, error) {
-	signer, err := sp.Signer()
-	if err != nil {
-		return nil, err
-	}
-	signed, err := signer.SignEnveloped(el)
-	if err != nil {
-		return nil, err
-	}
-
-	// SignEnveloped appends the signature as the last child.
-	// Per the SAML schema, signature must come right after the Issuer.
-	children := signed.ChildElements()
-	if len(children) >= 2 {
-		sigEl := children[len(children)-1]
-		signed.RemoveChild(sigEl)
-
-		var newChildren []xmltree.Token
-		newChildren = append(newChildren, signed.Child[0])
-		newChildren = append(newChildren, sigEl)
-		newChildren = append(newChildren, signed.Child[1:]...)
-		signed.Child = newChildren
-	}
-
-	return signed, nil
-}
-
-func (sp *ServiceProvider) buildLogoutResponseBodyPostFromDocument(relayState string, doc *xmltree.Document) ([]byte, error) {
-	respBuf, err := doc.WriteToBytes()
-	if err != nil {
-		return nil, err
-	}
-	return saml2.BuildPOSTForm(sp.IDPSLOURL, "SAMLResponse", base64.StdEncoding.EncodeToString(respBuf), relayState)
+func (sp *ServiceProvider) buildLogoutResponseBodyPostFromDocument(relayState string, doc *saml2.Document) ([]byte, error) {
+	return saml2.BuildPOSTForm(sp.IDPSLOURL, "SAMLResponse", base64.StdEncoding.EncodeToString(doc.XML), relayState)
 }
 
 // BuildLogoutResponseBodyPostFromDocument builds an HTML auto-submit POST form
 // containing the LogoutResponse for the HTTP-POST binding.
-func (sp *ServiceProvider) BuildLogoutResponseBodyPostFromDocument(relayState string, doc *xmltree.Document) ([]byte, error) {
+func (sp *ServiceProvider) BuildLogoutResponseBodyPostFromDocument(relayState string, doc *saml2.Document) ([]byte, error) {
 	return sp.buildLogoutResponseBodyPostFromDocument(relayState, doc)
 }

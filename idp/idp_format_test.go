@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/russellhaering/gosaml2/v2/internal/testutil/require"
+	dsig "github.com/russellhaering/gosaml2/v2/internal/xmldsig"
 	xmltree "github.com/russellhaering/gosaml2/v2/internal/xmltree"
 	"github.com/russellhaering/gosaml2/v2/sp"
 )
@@ -54,8 +55,9 @@ func signResponse(t *testing.T, resp string, spInst *sp.ServiceProvider) string 
 		parent.RemoveChild(sig)
 	}
 
-	signer, err := spInst.Signer()
+	cert, err := x509.ParseCertificate(spInst.SPKeyStore.Cert)
 	require.NoError(t, err)
+	signer := &dsig.Signer{Key: spInst.SPKeyStore.Signer, Certs: []*x509.Certificate{cert}}
 	el, err = signer.SignEnveloped(el)
 	require.NoError(t, err)
 

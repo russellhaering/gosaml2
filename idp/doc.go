@@ -14,6 +14,8 @@
 
 // Package idp implements a SAML 2.0 Identity Provider.
 //
+// This package is experimental. Its API may change in minor releases.
+//
 // [IdentityProvider] is the main entry point. Configure it with your IdP's
 // entity ID, SSO URL, signing key, and known Service Providers, then use it to:
 //

@@ -21,8 +21,6 @@ import (
 	"encoding/base64"
 	"encoding/xml"
 	"fmt"
-
-	xmltree "github.com/russellhaering/gosaml2/v2/internal/xmltree"
 )
 
 // EncryptedAssertion represents a saml:EncryptedAssertion element containing
@@ -141,24 +139,4 @@ func removePadding(data []byte, blockSize int) ([]byte, error) {
 	}
 
 	return nil, fmt.Errorf("invalid padding")
-}
-
-// Decrypt decrypts and unmarshals the EncryptedAssertion.
-func (ea *EncryptedAssertion) Decrypt(cert *tls.Certificate) (*Assertion, error) {
-	plaintext, err := ea.DecryptBytes(cert)
-	if err != nil {
-		return nil, fmt.Errorf("Error decrypting assertion: %v", err)
-	}
-
-	doc, err := xmltree.Parse(plaintext)
-	if err != nil {
-		return nil, fmt.Errorf("Error parsing decrypted assertion: %v", err)
-	}
-
-	assertion, err := AssertionFromElement(doc.Root())
-	if err != nil {
-		return nil, fmt.Errorf("Error unmarshaling assertion: %v", err)
-	}
-
-	return assertion, nil
 }

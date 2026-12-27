@@ -127,8 +127,7 @@ func TestSecurityIdP_WrongACSURLRejectedBySP(t *testing.T) {
 	doc, _, err := idpInst.BuildResponseDocument("https://sp.test/metadata", params)
 	require.NoError(t, err)
 
-	docBytes, err := doc.WriteToBytes()
-	require.NoError(t, err)
+	docBytes := doc.XML
 	encodedResponse := base64.StdEncoding.EncodeToString(docBytes)
 
 	// SP-side validation should reject the response. The Destination on the
@@ -145,14 +144,14 @@ func TestSecurityIdP_WrongACSURLRejectedBySP(t *testing.T) {
 
 func TestSecurityIdP_SignerCacheRotation(t *testing.T) {
 	idp, ks1 := testIdentityProvider(t)
-	signer1, err := idp.Signer()
+	signer1, err := idp.getSigner()
 	require.NoError(t, err)
 
 	// Swap key store to a freshly-generated key
 	ks2 := testIdPKeyStore(t)
 	idp.SigningKeyStore = ks2
 
-	signer2, err := idp.Signer()
+	signer2, err := idp.getSigner()
 	require.NoError(t, err)
 
 	// Signer is cached - should still be the old one
@@ -284,8 +283,7 @@ func TestSecurityIdP_EmptyIDPEntityIDSkipsIssuerCheck(t *testing.T) {
 	doc, _, err := evilIdP.BuildResponseDocument("https://sp.test/metadata", params)
 	require.NoError(t, err)
 
-	docBytes, err := doc.WriteToBytes()
-	require.NoError(t, err)
+	docBytes := doc.XML
 	encodedResponse := base64.StdEncoding.EncodeToString(docBytes)
 
 	// When IDPEntityID is empty, the SP will NOT check the issuer, so this
@@ -580,7 +578,7 @@ func TestSecurityIdP_ConcurrentSignerAccess(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			signer, err := idp.Signer()
+			signer, err := idp.getSigner()
 			require.NoError(t, err)
 			require.NotNil(t, signer)
 		}()

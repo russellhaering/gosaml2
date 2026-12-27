@@ -27,6 +27,8 @@ import (
 	"io"
 	"net/url"
 
+	"github.com/russellhaering/gosaml2/v2/internal/samlxml"
+
 	saml2 "github.com/russellhaering/gosaml2/v2"
 	xmltree "github.com/russellhaering/gosaml2/v2/internal/xmltree"
 	"github.com/russellhaering/gosaml2/v2/types"
@@ -171,7 +173,7 @@ func (sp *ServiceProvider) ValidateEncodedLogoutResponseRedirect(
 		return nil, fmt.Errorf("redirect logout response XML validation failed: %v", err)
 	}
 
-	response, err := types.LogoutResponseFromElement(doc.Root())
+	response, err := samlxml.LogoutResponseFromElement(doc.Root())
 	if err != nil {
 		return nil, fmt.Errorf("unable to unmarshal logout response: %v", err)
 	}
@@ -207,7 +209,7 @@ func (sp *ServiceProvider) ValidateEncodedLogoutRequestRedirect(
 		return nil, fmt.Errorf("redirect logout request XML validation failed: %v", err)
 	}
 
-	request, err := saml2.LogoutRequestFromElement(doc.Root())
+	request, err := logoutRequestFromElement(doc.Root())
 	if err != nil {
 		return nil, fmt.Errorf("unable to unmarshal logout request: %v", err)
 	}

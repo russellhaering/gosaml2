@@ -22,8 +22,9 @@ import (
 	"time"
 
 	saml2 "github.com/russellhaering/gosaml2/v2"
+	"github.com/russellhaering/gosaml2/v2/internal/uuid"
 	xmltree "github.com/russellhaering/gosaml2/v2/internal/xmltree"
-	"github.com/russellhaering/gosaml2/v2/uuid"
+	"github.com/russellhaering/gosaml2/v2/types"
 )
 
 // ReceivedLogoutRequest represents a received SAML LogoutRequest for IdP-side processing.
@@ -37,13 +38,10 @@ type ReceivedLogoutRequest struct {
 	// at all, so an SP that supplied it could not have it honoured.
 	NotOnOrAfter string `xml:"NotOnOrAfter,attr,omitempty"`
 
-	Destination string `xml:"Destination,attr,omitempty"`
-	Issuer      string `xml:"Issuer"`
-	NameID      struct {
-		Format string `xml:"Format,attr,omitempty"`
-		Value  string `xml:",chardata"`
-	} `xml:"NameID"`
-	SessionIndex string `xml:"SessionIndex,omitempty"`
+	Destination  string       `xml:"Destination,attr,omitempty"`
+	Issuer       string       `xml:"Issuer"`
+	NameID       types.NameID `xml:"NameID"`
+	SessionIndex string       `xml:"SessionIndex,omitempty"`
 }
 
 // ValidateEncodedLogoutRequestPOST decodes and validates a base64-encoded
@@ -264,7 +262,7 @@ func (idp *IdentityProvider) validateLogoutRequestFreshness(req *ReceivedLogoutR
 }
 
 // BuildLogoutResponseDocument builds a signed LogoutResponse XML document.
-func (idp *IdentityProvider) BuildLogoutResponseDocument(spEntityID, statusCode, inResponseTo, destination string) (*xmltree.Document, error) {
+func (idp *IdentityProvider) BuildLogoutResponseDocument(spEntityID, statusCode, inResponseTo, destination string) (*saml2.Document, error) {
 	if _, err := idp.lookupSP(spEntityID); err != nil {
 		return nil, err
 	}
@@ -281,9 +279,7 @@ func (idp *IdentityProvider) BuildLogoutResponseDocument(spEntityID, statusCode,
 		}
 	}
 
-	doc := xmltree.NewDocument()
-	doc.SetRoot(responseEl)
-	return doc, nil
+	return exportDocument(responseEl)
 }
 
 // BuildLogoutResponseBodyPost builds a LogoutResponse and returns an HTML
@@ -294,17 +290,12 @@ func (idp *IdentityProvider) BuildLogoutResponseBodyPost(spEntityID, statusCode,
 		return nil, err
 	}
 
-	docBytes, err := doc.WriteToBytes()
-	if err != nil {
-		return nil, fmt.Errorf("error serializing logout response: %w", err)
-	}
-
-	return saml2.BuildPOSTForm(destination, "SAMLResponse", base64.StdEncoding.EncodeToString(docBytes), relayState)
+	return saml2.BuildPOSTForm(destination, "SAMLResponse", base64.StdEncoding.EncodeToString(doc.XML), relayState)
 }
 
 // BuildLogoutRequestDocument builds a signed LogoutRequest XML document to
 // initiate single logout with the given SP.
-func (idp *IdentityProvider) BuildLogoutRequestDocument(spEntityID, nameID, nameIDFormat, sessionIndex string) (*xmltree.Document, error) {
+func (idp *IdentityProvider) BuildLogoutRequestDocument(spEntityID, nameID, nameIDFormat, sessionIndex string) (*saml2.Document, error) {
 	sp, err := idp.lookupSP(spEntityID)
 	if err != nil {
 		return nil, err
@@ -349,9 +340,7 @@ func (idp *IdentityProvider) BuildLogoutRequestDocument(spEntityID, nameID, name
 		}
 	}
 
-	doc := xmltree.NewDocument()
-	doc.SetRoot(logoutRequestEl)
-	return doc, nil
+	return exportDocument(logoutRequestEl)
 }
 
 func (idp *IdentityProvider) buildLogoutResponse(statusCode, inResponseTo, destination string) *xmltree.Element {

@@ -150,7 +150,7 @@ func signAssertionOnly(t *testing.T, responseXML string, sp *ServiceProvider) st
 		sig.Parent().RemoveChild(sig)
 	}
 
-	signer, err := sp.Signer()
+	signer, err := sp.getSigner()
 	require.NoError(t, err)
 
 	// Use NSFindIterate + NSDetach so that the namespace context during
@@ -361,7 +361,7 @@ func TestMultipleAssertionInjection_OnlyOneAssertionSigned(t *testing.T) {
 	assertions := root.FindElements("//Assertion")
 	require.Len(t, assertions, 2)
 
-	signer, err := sp.Signer()
+	signer, err := sp.getSigner()
 	require.NoError(t, err)
 
 	// Sign only the first assertion
@@ -1741,3 +1741,11 @@ var _ = xml.Marshal
 var _ = strings.Contains
 var _ = errors.New
 var _ = dsig.ErrMissingSignature
+
+// parseDocument parses a message built by this package.
+func parseDocument(t *testing.T, xml []byte) *xmltree.Document {
+	t.Helper()
+	doc, err := xmltree.Parse(xml)
+	require.NoError(t, err)
+	return doc
+}

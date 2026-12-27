@@ -49,8 +49,7 @@ func TestLogoutMessagesAreAlwaysSigned(t *testing.T) {
 
 	req, err := idp.BuildLogoutRequestDocument(testSPID, "user", "", "")
 	require.NoError(t, err)
-	xml, err := req.WriteToString()
-	require.NoError(t, err)
+	xml := string(req.XML)
 	require.Contains(t, xml, "SignatureValue")
 
 	body, err := idp.BuildLogoutResponseBodyPost(testSPID, saml2.StatusCodeSuccess, "_1", "https://sp.test/slo", "")

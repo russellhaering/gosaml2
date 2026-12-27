@@ -24,6 +24,8 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/russellhaering/gosaml2/v2/internal/samlxml"
+
 	saml2 "github.com/russellhaering/gosaml2/v2"
 	dsig "github.com/russellhaering/gosaml2/v2/internal/xmldsig"
 	xmltree "github.com/russellhaering/gosaml2/v2/internal/xmltree"
@@ -146,7 +148,7 @@ func (sp *ServiceProvider) decryptAssertions(el *xmltree.Element) error {
 			return fmt.Errorf("unable to detach encrypted assertion: %v", err)
 		}
 
-		encryptedAssertion, err := types.EncryptedAssertionFromElement(detached)
+		encryptedAssertion, err := samlxml.EncryptedAssertionFromElement(detached)
 		if err != nil {
 			return fmt.Errorf("unable to unmarshal encrypted assertion: %v", err)
 		}
@@ -232,7 +234,7 @@ func (sp *ServiceProvider) ValidateEncodedResponse(ctx context.Context, encodedR
 	}
 
 	if sp.InsecureSkipSignatureValidation {
-		decodedResponse, err := types.ResponseFromElement(unverifiedResponse)
+		decodedResponse, err := samlxml.ResponseFromElement(unverifiedResponse)
 		if err != nil {
 			return nil, fmt.Errorf("unable to unmarshal response: %v", err)
 		}
@@ -266,7 +268,7 @@ func (sp *ServiceProvider) ValidateEncodedResponse(ctx context.Context, encodedR
 			return nil, err
 		}
 
-		decodedResponse, err := types.ResponseFromElement(signedResponseEl)
+		decodedResponse, err := samlxml.ResponseFromElement(signedResponseEl)
 		if err != nil {
 			return nil, fmt.Errorf("unable to unmarshal response: %v", err)
 		}
@@ -281,7 +283,7 @@ func (sp *ServiceProvider) ValidateEncodedResponse(ctx context.Context, encodedR
 		return decodedResponse, nil
 	}
 
-	decodedResponse, err := types.ResponseFromElement(unverifiedResponse)
+	decodedResponse, err := samlxml.ResponseFromElement(unverifiedResponse)
 	if err != nil {
 		return nil, err
 	}
@@ -325,7 +327,7 @@ func (sp *ServiceProvider) ValidateEncodedResponse(ctx context.Context, encodedR
 			return err
 		}
 
-		decodedAssertion, err := types.AssertionFromElement(result.Element)
+		decodedAssertion, err := samlxml.AssertionFromElement(result.Element)
 		if err != nil {
 			return fmt.Errorf("unable to unmarshal assertion: %v", err)
 		}
@@ -366,7 +368,7 @@ func DecodeUnverifiedBaseResponse(encodedResponse string) (*types.UnverifiedBase
 		if err != nil {
 			return err
 		}
-		response, err = types.UnverifiedBaseResponseFromElement(doc.Root())
+		response, err = samlxml.UnverifiedBaseResponseFromElement(doc.Root())
 		return err
 	})
 	if err != nil {
@@ -442,7 +444,7 @@ func DecodeUnverifiedLogoutResponse(encodedResponse string) (*types.LogoutRespon
 		if err != nil {
 			return err
 		}
-		response, err = types.LogoutResponseFromElement(doc.Root())
+		response, err = samlxml.LogoutResponseFromElement(doc.Root())
 		return err
 	})
 	if err != nil {
@@ -480,7 +482,7 @@ func (sp *ServiceProvider) ValidateEncodedLogoutResponsePOST(ctx context.Context
 		}
 	}
 
-	decodedResponse, err := types.LogoutResponseFromElement(el)
+	decodedResponse, err := samlxml.LogoutResponseFromElement(el)
 	if err != nil {
 		return nil, fmt.Errorf("unable to unmarshal logout response: %v", err)
 	}

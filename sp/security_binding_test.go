@@ -870,7 +870,7 @@ func TestSecurityBinding_AuthnRequest_ACSURLInjection(t *testing.T) {
 	doc, err := sp.BuildAuthRequestDocument()
 	require.NoError(t, err)
 
-	root := doc.Root()
+	root := parseDocument(t, doc.XML).Root()
 	acsURL := root.SelectAttrValue("AssertionConsumerServiceURL", "")
 	require.Equal(t, "https://sp.example.com/acs", acsURL,
 		"AuthnRequest AssertionConsumerServiceURL should match SP's configured ACSURL")
@@ -892,7 +892,7 @@ func TestSecurityBinding_AuthnRequest_MissingID(t *testing.T) {
 	doc, err := sp.BuildAuthRequestDocument()
 	require.NoError(t, err)
 
-	root := doc.Root()
+	root := parseDocument(t, doc.XML).Root()
 	id := root.SelectAttrValue("ID", "")
 	require.NotEmpty(t, id, "AuthnRequest must have an ID attribute")
 	require.True(t, strings.HasPrefix(id, "_"),
@@ -912,7 +912,7 @@ func TestSecurityBinding_AuthnRequest_ForceAuthnBypass(t *testing.T) {
 	doc, err := sp.BuildAuthRequestDocument()
 	require.NoError(t, err)
 
-	root := doc.Root()
+	root := parseDocument(t, doc.XML).Root()
 	forceAuthn := root.SelectAttrValue("ForceAuthn", "")
 	require.Equal(t, "true", forceAuthn,
 		"ForceAuthn should be set to true when configured")
@@ -936,7 +936,7 @@ func TestSecurityBinding_AuthnRequest_IsPassiveProbe(t *testing.T) {
 	doc, err := sp.BuildAuthRequestDocument()
 	require.NoError(t, err)
 
-	root := doc.Root()
+	root := parseDocument(t, doc.XML).Root()
 	isPassive := root.SelectAttrValue("IsPassive", "")
 	require.Equal(t, "true", isPassive,
 		"IsPassive should be set to true when configured")
@@ -1608,7 +1608,7 @@ func TestSecurityBinding_Session_UUIDUnpredictability(t *testing.T) {
 		doc, err := sp.BuildAuthRequestDocument()
 		require.NoError(t, err)
 
-		id := doc.Root().SelectAttrValue("ID", "")
+		id := parseDocument(t, doc.XML).Root().SelectAttrValue("ID", "")
 		require.NotEmpty(t, id)
 		require.False(t, idSet[id], "AuthnRequest ID should be unique (collision detected: %s)", id)
 		idSet[id] = true
