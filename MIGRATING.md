@@ -7,6 +7,7 @@ This guide covers the breaking changes since gosaml2 v0.13 and how to update you
 Two identity provider settings that v0 accepted, or accepted with an opt-out, stop logins in v2:
 
 - **Encrypted assertions need a signed response.** This applies to every cipher, and there is no opt-out. (v0.13 refuses only CBC, and has `AllowCBCInUnsignedResponses`.) AD FS and Microsoft Entra ID sign only the assertion by default. For AD FS, run `Set-AdfsRelyingPartyTrust -TargetName "<name>" -SamlResponseSignature MessageAndAssertion`. For Entra ID, set the signing option to "Sign SAML response and assertion".
+- **`IDPEntityID` is required.** v0 skipped the issuer check if `IdentityProviderIssuer` was empty. Set it, or set `InsecureSkipIssuerValidation`.
 - **SHA-1 signatures are rejected** unless `AllowSHA1` is set.
 
 ## Module Path
@@ -160,6 +161,8 @@ The in-memory tracker remembers up to 100,000 requests (`MaxEntries`) and then f
 | Encrypted assertion in an unsigned response | Rejected for CBC | Rejected |
 | Missing `AudienceRestriction` | Warning | Hard error |
 | Responses with no `InResponseTo` (IdP-initiated) | Accepted | Rejected (set `AllowIDPInitiated` and `AssertionReplayCache`) |
+| `LogoutRequest` without an `ID` or `NameID` | Accepted | Rejected |
+| Replayed `LogoutRequest` | Accepted | Rejected if `AssertionReplayCache` is set |
 | Logout message age | Not checked | At most 5 minutes (`MaxIssueInstantAge`) |
 | Signed logout message without `Destination` | Accepted | Rejected (set `InsecureAllowMissingLogoutDestination`) |
 | Comments, CDATA and DTDs in messages | Partly accepted | Rejected |
@@ -207,6 +210,10 @@ Methods that returned an `*etree.Document` now return a `*saml2.Document`, which
 `BuildAuthURL` and `AuthRedirect` now sign the query string, as the HTTP-Redirect binding requires. v0 put the signature inside the XML, which many identity providers ignore or reject. `AuthRedirect` also uses the HTTP-POST binding if `IDPSSOBinding` says so. `BuildAuthURLFromDocument` is replaced by `BuildAuthURLRedirect`.
 
 `types.EncryptedAssertion.Decrypt` is gone. Use `ValidateEncodedResponse`, which decrypts only after checking the response's signature.
+
+## Receiving Redirect Messages
+
+Use `ValidateLogoutRequestRedirect` and `ValidateLogoutResponseRedirect`, which take the `*http.Request`. They check the signature against the query string as it was sent, which some senders (.NET, for example) encode differently from Go, and they reject repeated parameters. The `ValidateEncoded...Redirect` methods, which take decoded values, remain.
 
 ## 3DES Removal
 

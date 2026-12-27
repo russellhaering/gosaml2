@@ -77,8 +77,13 @@ type LogoutRequest struct {
 	Destination string        `xml:"Destination,attr"`
 	Issuer      *types.Issuer `xml:"Issuer"`
 
-	NameID             *types.NameID `xml:"NameID"`
-	SignatureValidated bool          `xml:"-"` // not read, not dumped
+	NameID *types.NameID `xml:"NameID"`
+
+	// SessionIndexes names the sessions to end. If it is empty, all of the
+	// user's sessions with the identity provider end.
+	SessionIndexes []string `xml:"SessionIndex,omitempty"`
+
+	SignatureValidated bool `xml:"-"` // not read, not dumped
 }
 
 // IssueInstantFormat is the time format used for SAML timestamps.

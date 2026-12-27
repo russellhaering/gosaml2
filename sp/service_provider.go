@@ -67,6 +67,12 @@ type ServiceProvider struct {
 	// deployments that knowingly rely on Recipient alone.
 	InsecureSkipAudienceValidation bool
 
+	// InsecureSkipIssuerValidation accepts messages from any issuer if
+	// IDPEntityID is not set. Some identity providers sign for many tenants
+	// with the same key, and then another tenant's assertions are accepted. Set
+	// IDPEntityID instead.
+	InsecureSkipIssuerValidation bool
+
 	// InsecureAllowMissingLogoutDestination accepts a signed logout message
 	// that carries no Destination attribute. SAML requires a signed protocol
 	// message delivered through the user agent to name the endpoint it was sent
@@ -106,7 +112,8 @@ type ServiceProvider struct {
 	// consuming the request ID a response answers; an unsolicited
 	// (IdP-initiated) response has no request ID, so replay can only be
 	// prevented by remembering assertion IDs. Required when AllowIDPInitiated is
-	// set, and to honour saml:OneTimeUse.
+	// set, and to honour saml:OneTimeUse. If it is set, it also records the IDs
+	// of signed LogoutRequests, so that they are accepted once.
 	AssertionReplayCache AssertionReplayCache
 
 	// Request building

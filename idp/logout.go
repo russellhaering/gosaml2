@@ -19,7 +19,10 @@ import (
 	"encoding/base64"
 	"encoding/xml"
 	"fmt"
+	"net/http"
 	"time"
+
+	"github.com/russellhaering/gosaml2/v2/internal/redirect"
 
 	saml2 "github.com/russellhaering/gosaml2/v2"
 	"github.com/russellhaering/gosaml2/v2/internal/uuid"
@@ -47,12 +50,9 @@ type ReceivedLogoutRequest struct {
 // ValidateEncodedLogoutRequestPOST decodes and validates a base64-encoded
 // LogoutRequest received via the HTTP-POST binding.
 func (idp *IdentityProvider) ValidateEncodedLogoutRequestPOST(_ context.Context, encoded string) (*ReceivedLogoutRequest, *SPConfig, error) {
-	raw, err := base64.StdEncoding.DecodeString(encoded)
+	raw, err := idp.decodePOSTRequest(encoded)
 	if err != nil {
-		return nil, nil, &saml2.ValidationError{
-			Reason: saml2.ErrMalformed,
-			Detail: fmt.Sprintf("base64 decode error: %v", err),
-		}
+		return nil, nil, err
 	}
 
 	el, req, sp, err := idp.decodeAndValidateLogoutRequest(raw)
@@ -77,7 +77,7 @@ func (idp *IdentityProvider) ValidateEncodedLogoutRequestPOST(_ context.Context,
 				Detail: fmt.Sprintf("signed LogoutRequest Issuer %s does not match signing SP %s", req.Issuer, sp.EntityID),
 			}
 		}
-		if err := idp.requireLogoutDestination(req); err != nil {
+		if err := idp.requireDestination("LogoutRequest", req.Destination); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -88,8 +88,26 @@ func (idp *IdentityProvider) ValidateEncodedLogoutRequestPOST(_ context.Context,
 // ValidateEncodedLogoutRequestRedirect decodes and validates a LogoutRequest
 // received via the HTTP-Redirect binding. It verifies the redirect signature
 // if the SP requires signed requests or a signature is present.
+//
+// It has to assume that the sender percent-encoded the query as Go does, and
+// cannot detect repeated parameters. Prefer ValidateLogoutRequestRedirect.
 func (idp *IdentityProvider) ValidateEncodedLogoutRequestRedirect(_ context.Context, samlRequest, relayState, sigAlg, signature string) (*ReceivedLogoutRequest, *SPConfig, error) {
-	raw, err := idp.decodeRedirectRequest(samlRequest)
+	return idp.validateLogoutRequestRedirect(redirect.FromValues("SAMLRequest", samlRequest, relayState, sigAlg, signature))
+}
+
+// ValidateLogoutRequestRedirect validates a LogoutRequest received via the
+// HTTP-Redirect binding. It reads the query string of r, and rejects one that
+// repeats a SAML parameter.
+func (idp *IdentityProvider) ValidateLogoutRequestRedirect(r *http.Request) (*ReceivedLogoutRequest, *SPConfig, error) {
+	q, err := redirect.Parse(r.URL.RawQuery, "SAMLRequest")
+	if err != nil {
+		return nil, nil, &saml2.ValidationError{Reason: saml2.ErrMalformed, Detail: err.Error()}
+	}
+	return idp.validateLogoutRequestRedirect(q)
+}
+
+func (idp *IdentityProvider) validateLogoutRequestRedirect(q *redirect.Query) (*ReceivedLogoutRequest, *SPConfig, error) {
+	raw, err := idp.decodeRedirectRequest(q.Message)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -103,17 +121,17 @@ func (idp *IdentityProvider) ValidateEncodedLogoutRequestRedirect(_ context.Cont
 	// signing flag. Gating on that flag let an attacker strip SigAlg/Signature
 	// and have a forged session-terminating message accepted in the default
 	// configuration.
-	if !sp.AllowUnsignedLogoutRequests || signature != "" {
-		if signature == "" {
+	if !sp.AllowUnsignedLogoutRequests || q.Signature != "" {
+		if q.Signature == "" {
 			return nil, nil, &saml2.ValidationError{
 				Reason: saml2.ErrMissingSignature,
 				Detail: "LogoutRequests must be signed but no signature was provided",
 			}
 		}
-		if err := idp.verifyRedirectSignature(sp, samlRequest, relayState, sigAlg, signature); err != nil {
+		if err := idp.verifyRedirectSignature(sp, q); err != nil {
 			return nil, nil, err
 		}
-		if err := idp.requireLogoutDestination(req); err != nil {
+		if err := idp.requireDestination("LogoutRequest", req.Destination); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -121,19 +139,18 @@ func (idp *IdentityProvider) ValidateEncodedLogoutRequestRedirect(_ context.Cont
 	return req, sp, nil
 }
 
-// requireLogoutDestination rejects a signed LogoutRequest that does not name
-// this identity provider's SLO endpoint. A Destination that is present has
-// already been compared with SLOURL. SAML requires it on signed messages so
-// that one signed for a different identity provider cannot be forwarded here
-// to end a session.
-func (idp *IdentityProvider) requireLogoutDestination(req *ReceivedLogoutRequest) error {
-	if req.Destination != "" || idp.InsecureAllowMissingLogoutDestination {
+// requireDestination rejects a signed request that does not name this identity
+// provider's endpoint. A Destination that is present has already been compared
+// with it. SAML requires it on signed messages so that one signed for a
+// different identity provider cannot be forwarded here.
+func (idp *IdentityProvider) requireDestination(kind, destination string) error {
+	if destination != "" || idp.InsecureAllowMissingDestination {
 		return nil
 	}
 	return &saml2.ValidationError{
 		Reason: saml2.ErrBadDestination,
-		Detail: "signed LogoutRequest has no Destination attribute " +
-			"(set InsecureAllowMissingLogoutDestination to accept it)",
+		Detail: fmt.Sprintf("signed %s has no Destination attribute "+
+			"(set InsecureAllowMissingDestination to accept it)", kind),
 	}
 }
 
@@ -181,6 +198,13 @@ func (idp *IdentityProvider) validateLogoutRequestElement(el *xmltree.Element) (
 		}
 	}
 
+	if req.NameID.Value == "" {
+		return nil, nil, nil, &saml2.ValidationError{
+			Reason: saml2.ErrMissingElement,
+			Detail: "LogoutRequest missing NameID",
+		}
+	}
+
 	if req.Destination != "" && req.Destination != idp.SLOURL {
 		return nil, nil, nil, &saml2.ValidationError{
 			Reason: saml2.ErrBadDestination,
@@ -201,45 +225,14 @@ func (idp *IdentityProvider) validateLogoutRequestElement(el *xmltree.Element) (
 }
 
 // validateLogoutRequestFreshness bounds a LogoutRequest's age and honours its
-// NotOnOrAfter. A LogoutRequest carries no mandatory expiry, so without an age
-// bound a captured signed request -- the redirect binding puts the whole thing
-// in a URL, which persists in history, logs and Referer headers -- stays
-// verifiable forever and can terminate the named principal's session at any
-// later time.
+// NotOnOrAfter.
 func (idp *IdentityProvider) validateLogoutRequestFreshness(req *ReceivedLogoutRequest) error {
+	if err := idp.validateIssueInstant("LogoutRequest", req.IssueInstant); err != nil {
+		return err
+	}
+
 	now := idp.now()
 	skew := idp.clockSkew()
-
-	if req.IssueInstant == "" {
-		return &saml2.ValidationError{
-			Reason: saml2.ErrMissingElement,
-			Detail: "LogoutRequest missing IssueInstant",
-		}
-	}
-
-	issueInstant, err := time.Parse(time.RFC3339, req.IssueInstant)
-	if err != nil {
-		return &saml2.ValidationError{
-			Reason: saml2.ErrMalformed,
-			Detail: fmt.Sprintf("cannot parse LogoutRequest.IssueInstant %q as time", req.IssueInstant),
-		}
-	}
-
-	if now.Add(skew).Before(issueInstant) {
-		return &saml2.ValidationError{
-			Reason: saml2.ErrNotYetValid,
-			Detail: fmt.Sprintf("LogoutRequest.IssueInstant %s is in the future (now %s)",
-				req.IssueInstant, now.Format(time.RFC3339)),
-		}
-	}
-
-	if issueInstant.Add(idp.maxIssueInstantAge() + skew).Before(now) {
-		return &saml2.ValidationError{
-			Reason: saml2.ErrExpired,
-			Detail: fmt.Sprintf("LogoutRequest.IssueInstant %s is older than %s (now %s)",
-				req.IssueInstant, idp.maxIssueInstantAge(), now.Format(time.RFC3339)),
-		}
-	}
 
 	if req.NotOnOrAfter != "" {
 		notOnOrAfter, err := time.Parse(time.RFC3339, req.NotOnOrAfter)
@@ -255,6 +248,48 @@ func (idp *IdentityProvider) validateLogoutRequestFreshness(req *ReceivedLogoutR
 				Detail: fmt.Sprintf("LogoutRequest.NotOnOrAfter %s, now %s",
 					req.NotOnOrAfter, now.Format(time.RFC3339)),
 			}
+		}
+	}
+
+	return nil
+}
+
+// validateIssueInstant bounds a request's age. Requests carry no mandatory
+// expiry, so without a bound a captured signed request -- the redirect binding
+// puts the whole thing in a URL, which persists in history, logs and Referer
+// headers -- stays verifiable forever.
+func (idp *IdentityProvider) validateIssueInstant(kind, value string) error {
+	now := idp.now()
+	skew := idp.clockSkew()
+
+	if value == "" {
+		return &saml2.ValidationError{
+			Reason: saml2.ErrMissingElement,
+			Detail: kind + " missing IssueInstant",
+		}
+	}
+
+	issueInstant, err := time.Parse(time.RFC3339, value)
+	if err != nil {
+		return &saml2.ValidationError{
+			Reason: saml2.ErrMalformed,
+			Detail: fmt.Sprintf("cannot parse %s.IssueInstant %q as time", kind, value),
+		}
+	}
+
+	if now.Add(skew).Before(issueInstant) {
+		return &saml2.ValidationError{
+			Reason: saml2.ErrNotYetValid,
+			Detail: fmt.Sprintf("%s.IssueInstant %s is in the future (now %s)",
+				kind, value, now.Format(time.RFC3339)),
+		}
+	}
+
+	if issueInstant.Add(idp.maxIssueInstantAge() + skew).Before(now) {
+		return &saml2.ValidationError{
+			Reason: saml2.ErrExpired,
+			Detail: fmt.Sprintf("%s.IssueInstant %s is older than %s (now %s)",
+				kind, value, idp.maxIssueInstantAge(), now.Format(time.RFC3339)),
 		}
 	}
 

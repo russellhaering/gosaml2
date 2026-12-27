@@ -25,6 +25,12 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/russellhaering/gosaml2/v2/internal/redirect"
 
 	saml2 "github.com/russellhaering/gosaml2/v2"
 	dsig "github.com/russellhaering/gosaml2/v2/internal/xmldsig"
@@ -35,12 +41,9 @@ import (
 // AuthnRequest received via the HTTP-POST binding. It resolves the SP from
 // the request's Issuer, validates attributes, and resolves the ACS URL.
 func (idp *IdentityProvider) ValidateEncodedAuthnRequestPOST(_ context.Context, encodedRequest string) (*AuthnRequestInfo, error) {
-	raw, err := base64.StdEncoding.DecodeString(encodedRequest)
+	raw, err := idp.decodePOSTRequest(encodedRequest)
 	if err != nil {
-		return nil, &saml2.ValidationError{
-			Reason: saml2.ErrMalformed,
-			Detail: fmt.Sprintf("base64 decode error: %v", err),
-		}
+		return nil, err
 	}
 
 	el, req, err := idp.decodeAuthnRequest(raw)
@@ -75,7 +78,7 @@ func (idp *IdentityProvider) ValidateEncodedAuthnRequestPOST(_ context.Context, 
 		}
 	}
 
-	if err := idp.validateAuthnRequestAttributes(req); err != nil {
+	if err := idp.validateAuthnRequestAttributes(req, verified != nil); err != nil {
 		return nil, err
 	}
 
@@ -138,8 +141,26 @@ func (idp *IdentityProvider) verifyPOSTSignature(sp *SPConfig, el *xmltree.Eleme
 // received via the HTTP-Redirect binding. The samlRequest, relayState, sigAlg,
 // and signature parameters come from the query string. It verifies the redirect
 // signature if the SP requires signed requests or a signature is present.
+//
+// It has to assume that the sender percent-encoded the query as Go does, and
+// cannot detect repeated parameters. Prefer ValidateAuthnRequestRedirect.
 func (idp *IdentityProvider) ValidateEncodedAuthnRequestRedirect(_ context.Context, samlRequest, relayState, sigAlg, signature string) (*AuthnRequestInfo, error) {
-	raw, err := idp.decodeRedirectRequest(samlRequest)
+	return idp.validateAuthnRequestRedirect(redirect.FromValues("SAMLRequest", samlRequest, relayState, sigAlg, signature))
+}
+
+// ValidateAuthnRequestRedirect validates an AuthnRequest received via the
+// HTTP-Redirect binding. It reads the query string of r, and rejects one that
+// repeats a SAML parameter.
+func (idp *IdentityProvider) ValidateAuthnRequestRedirect(r *http.Request) (*AuthnRequestInfo, error) {
+	q, err := redirect.Parse(r.URL.RawQuery, "SAMLRequest")
+	if err != nil {
+		return nil, &saml2.ValidationError{Reason: saml2.ErrMalformed, Detail: err.Error()}
+	}
+	return idp.validateAuthnRequestRedirect(q)
+}
+
+func (idp *IdentityProvider) validateAuthnRequestRedirect(q *redirect.Query) (*AuthnRequestInfo, error) {
+	raw, err := idp.decodeRedirectRequest(q.Message)
 	if err != nil {
 		return nil, err
 	}
@@ -154,20 +175,21 @@ func (idp *IdentityProvider) ValidateEncodedAuthnRequestRedirect(_ context.Conte
 		return nil, err
 	}
 
-	if sp.RequireSignedAuthnRequests || signature != "" {
-		if signature == "" {
+	signed := q.Signature != ""
+	if sp.RequireSignedAuthnRequests || signed {
+		if !signed {
 			return nil, &saml2.ValidationError{
 				Reason: saml2.ErrMissingSignature,
 				Detail: "SP is required to sign AuthnRequests but no signature was provided",
 			}
 		}
 
-		if err := idp.verifyRedirectSignature(sp, samlRequest, relayState, sigAlg, signature); err != nil {
+		if err := idp.verifyRedirectSignature(sp, q); err != nil {
 			return nil, err
 		}
 	}
 
-	if err := idp.validateAuthnRequestAttributes(req); err != nil {
+	if err := idp.validateAuthnRequestAttributes(req, signed); err != nil {
 		return nil, err
 	}
 
@@ -176,7 +198,31 @@ func (idp *IdentityProvider) ValidateEncodedAuthnRequestRedirect(_ context.Conte
 		return nil, err
 	}
 
-	return newAuthnRequestInfo(req, sp, acsURL, relayState), nil
+	return newAuthnRequestInfo(req, sp, acsURL, q.RelayState), nil
+}
+
+func (idp *IdentityProvider) maxBodySize() int64 {
+	if idp.MaximumDecompressedBodySize != 0 {
+		return idp.MaximumDecompressedBodySize
+	}
+	return 5 * 1024 * 1024
+}
+
+func (idp *IdentityProvider) decodePOSTRequest(encoded string) ([]byte, error) {
+	raw, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return nil, &saml2.ValidationError{
+			Reason: saml2.ErrMalformed,
+			Detail: fmt.Sprintf("base64 decode error: %v", err),
+		}
+	}
+	if int64(len(raw)) > idp.maxBodySize() {
+		return nil, &saml2.ValidationError{
+			Reason: saml2.ErrMalformed,
+			Detail: "request exceeds maximum size",
+		}
+	}
+	return raw, nil
 }
 
 func (idp *IdentityProvider) decodeRedirectRequest(samlRequest string) ([]byte, error) {
@@ -188,11 +234,7 @@ func (idp *IdentityProvider) decodeRedirectRequest(samlRequest string) ([]byte, 
 		}
 	}
 
-	maxSize := idp.MaximumDecompressedBodySize
-	if maxSize == 0 {
-		maxSize = 5 * 1024 * 1024
-	}
-
+	maxSize := idp.maxBodySize()
 	reader := flate.NewReader(bytes.NewReader(compressed))
 	defer reader.Close()
 
@@ -240,7 +282,7 @@ func (idp *IdentityProvider) decodeAuthnRequestElement(el *xmltree.Element) (*xm
 	return el, req, nil
 }
 
-func (idp *IdentityProvider) validateAuthnRequestAttributes(req *ReceivedAuthnRequest) error {
+func (idp *IdentityProvider) validateAuthnRequestAttributes(req *ReceivedAuthnRequest, signed bool) error {
 	if req.ID == "" {
 		return &saml2.ValidationError{
 			Reason: saml2.ErrMissingElement,
@@ -269,6 +311,37 @@ func (idp *IdentityProvider) validateAuthnRequestAttributes(req *ReceivedAuthnRe
 		}
 	}
 
+	// Anyone can send an unsigned request with whatever values they like, so
+	// these only matter for signed ones.
+	if signed {
+		if err := idp.requireDestination("AuthnRequest", req.Destination); err != nil {
+			return err
+		}
+		if err := idp.validateIssueInstant("AuthnRequest", req.IssueInstant); err != nil {
+			return err
+		}
+	}
+
+	if req.ProtocolBinding != "" && req.ProtocolBinding != saml2.BindingHttpPost {
+		return &saml2.ValidationError{
+			Reason: saml2.ErrMalformed,
+			Detail: fmt.Sprintf("unsupported ProtocolBinding %s: responses are only sent over HTTP-POST", req.ProtocolBinding),
+		}
+	}
+
+	// Reading an invalid value as false would silently drop a request to
+	// authenticate the user again.
+	for name, value := range map[string]string{"ForceAuthn": req.ForceAuthn, "IsPassive": req.IsPassive} {
+		switch strings.TrimSpace(value) {
+		case "", "true", "false", "1", "0":
+		default:
+			return &saml2.ValidationError{
+				Reason: saml2.ErrMalformed,
+				Detail: fmt.Sprintf("AuthnRequest %s is not a boolean: %q", name, value),
+			}
+		}
+	}
+
 	return nil
 }
 
@@ -285,6 +358,18 @@ func (idp *IdentityProvider) resolveACSURL(req *ReceivedAuthnRequest, sp *SPConf
 		}
 	}
 
+	if req.AssertionConsumerServiceIndex != "" && sp.ACSURLsByIndex != nil {
+		index, err := strconv.Atoi(strings.TrimSpace(req.AssertionConsumerServiceIndex))
+		acsURL, ok := sp.ACSURLsByIndex[index]
+		if err != nil || !ok || !slices.Contains(sp.ACSURLs, acsURL) {
+			return "", &saml2.ValidationError{
+				Reason: saml2.ErrBadACSURL,
+				Detail: fmt.Sprintf("AssertionConsumerServiceIndex %q is not registered for SP %s", req.AssertionConsumerServiceIndex, sp.EntityID),
+			}
+		}
+		return acsURL, nil
+	}
+
 	if len(sp.ACSURLs) > 0 {
 		return sp.ACSURLs[0], nil
 	}
@@ -295,7 +380,9 @@ func (idp *IdentityProvider) resolveACSURL(req *ReceivedAuthnRequest, sp *SPConf
 	}
 }
 
-func (idp *IdentityProvider) verifyRedirectSignature(sp *SPConfig, samlRequest, relayState, sigAlg, signature string) error {
+func (idp *IdentityProvider) verifyRedirectSignature(sp *SPConfig, q *redirect.Query) error {
+	sigAlg, signature := q.SigAlg, q.Signature
+
 	if len(sp.SigningCertificates) == 0 {
 		return &saml2.ValidationError{
 			Reason: saml2.ErrBadSignature,
@@ -347,10 +434,8 @@ func (idp *IdentityProvider) verifyRedirectSignature(sp *SPConfig, samlRequest, 
 		}
 	}
 
-	input := saml2.SignatureInputString(samlRequest, relayState, sigAlg)
-
 	h := hash.New()
-	h.Write([]byte(input))
+	h.Write([]byte(q.SignedContent))
 	digest := h.Sum(nil)
 
 	now := idp.now()

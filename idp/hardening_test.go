@@ -3,6 +3,8 @@ package idp
 import (
 	"context"
 	"encoding/base64"
+	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -116,7 +118,7 @@ func TestSignedLogoutRequestNeedsDestination(t *testing.T) {
 			require.NoError(t, send(t, idp, signer, message(idp.SLOURL)))
 			require.ErrorIs(t, send(t, idp, signer, message("https://other-idp.test/slo")), saml2.ErrBadDestination)
 			require.ErrorIs(t, send(t, idp, signer, message("")), saml2.ErrBadDestination)
-			idp.InsecureAllowMissingLogoutDestination = true
+			idp.InsecureAllowMissingDestination = true
 			require.NoError(t, send(t, idp, signer, message("")))
 		})
 	}
@@ -197,4 +199,115 @@ func TestErrorResponseSignedWithoutSignResponses(t *testing.T) {
 	doc, err := idp.BuildErrorResponseDocument(testSPID, saml2.StatusCodeResponder, "_1", "")
 	require.NoError(t, err)
 	require.Contains(t, string(doc.XML), "SignatureValue")
+}
+
+// signedAuthnRequests returns functions that sign an AuthnRequest and validate
+// it over each binding.
+func signedAuthnRequests(t *testing.T) (*IdentityProvider, map[string]func(string) (*AuthnRequestInfo, error)) {
+	idp, _ := testIdentityProvider(t)
+	ks, cert := testSPKeyStore(t)
+	sp := idp.ServiceProviders[testSPID]
+	sp.SigningCertificates[0] = cert
+	signer := &dsig.Signer{Key: ks.Signer, Certs: sp.SigningCertificates}
+	return idp, map[string]func(string) (*AuthnRequestInfo, error){
+		"POST": func(x string) (*AuthnRequestInfo, error) {
+			doc, err := xmltree.Parse([]byte(x))
+			require.NoError(t, err)
+			signed, err := signer.SignEnveloped(doc.Root())
+			require.NoError(t, err)
+			return idp.ValidateEncodedAuthnRequestPOST(context.Background(), encodeAuthnRequestPOST(string(signed.WriteToBytes())))
+		},
+		"Redirect": func(x string) (*AuthnRequestInfo, error) {
+			const alg = dsig.RSASHA256SignatureMethod
+			query := saml2.SignatureInputString(encodeAuthnRequestRedirect(x), "relay", alg)
+			sig, err := signer.SignString(query)
+			require.NoError(t, err)
+			query += "&Signature=" + url.QueryEscape(base64.StdEncoding.EncodeToString(sig))
+
+			_, err = idp.ValidateAuthnRequestRedirect(httptest.NewRequest("GET", "/sso?"+query+"&RelayState=other", nil))
+			require.Error(t, err)
+			return idp.ValidateAuthnRequestRedirect(httptest.NewRequest("GET", "/sso?"+query, nil))
+		},
+	}
+}
+
+func TestSignedAuthnRequestFreshnessAndDestination(t *testing.T) {
+	valid := buildTestAuthnRequestXML("_1", testSPID, "https://idp.test/sso", "https://sp.test/acs")
+	noDestination := strings.Replace(valid, ` Destination="https://idp.test/sso"`, "", 1)
+	idp, send := signedAuthnRequests(t)
+	for binding, validate := range send {
+		t.Run(binding, func(t *testing.T) {
+			idp.Clock = func() time.Time { return testTime.Add(4 * time.Minute) }
+			_, err := validate(valid)
+			require.NoError(t, err)
+			_, err = validate(noDestination)
+			require.ErrorIs(t, err, saml2.ErrBadDestination)
+			_, err = validate(strings.Replace(valid, ` IssueInstant="2025-06-01T12:00:00Z"`, "", 1))
+			require.ErrorIs(t, err, saml2.ErrMissingElement)
+
+			idp.Clock = func() time.Time { return testTime.Add(7 * time.Minute) }
+			_, err = validate(valid)
+			require.ErrorIs(t, err, saml2.ErrExpired)
+			idp.Clock = func() time.Time { return testTime.Add(-2 * time.Minute) }
+			_, err = validate(valid)
+			require.ErrorIs(t, err, saml2.ErrNotYetValid)
+
+			// Anyone can write a new unsigned request, so its age means nothing.
+			idp.Clock = func() time.Time { return testTime.Add(time.Hour) }
+			_, err = idp.ValidateEncodedAuthnRequestPOST(context.Background(), encodeAuthnRequestPOST(noDestination))
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestAuthnRequestOptionsAreNotIgnored(t *testing.T) {
+	idp, _ := testIdentityProvider(t)
+	sp := idp.ServiceProviders[testSPID]
+	sp.ACSURLs = append(sp.ACSURLs, "https://sp.test/acs2")
+	base := buildTestAuthnRequestXML("_1", testSPID, "https://idp.test/sso", "https://sp.test/acs")
+	const acs = ` AssertionConsumerServiceURL="https://sp.test/acs"`
+	send := func(old, new string) (*AuthnRequestInfo, error) {
+		require.Contains(t, base, old)
+		return idp.ValidateEncodedAuthnRequestPOST(context.Background(), encodeAuthnRequestPOST(strings.Replace(base, old, new, 1)))
+	}
+
+	info, err := send(acs, acs+` ForceAuthn=" true " IsPassive="1"`)
+	require.NoError(t, err)
+	require.True(t, info.ForceAuthn && info.IsPassive)
+	_, err = send(acs, acs+` ForceAuthn="TRUE"`)
+	require.ErrorIs(t, err, saml2.ErrMalformed)
+	_, err = send("bindings:HTTP-POST", "bindings:HTTP-Artifact")
+	require.ErrorIs(t, err, saml2.ErrMalformed)
+
+	// Without known indexes the default is used.
+	info, err = send(acs, ` AssertionConsumerServiceIndex="7"`)
+	require.NoError(t, err)
+	require.Equal(t, "https://sp.test/acs", info.ACSURL)
+
+	sp.ACSURLsByIndex = map[int]string{7: "https://sp.test/acs2", 8: "https://unregistered.test/"}
+	info, err = send(acs, ` AssertionConsumerServiceIndex="7"`)
+	require.NoError(t, err)
+	require.Equal(t, "https://sp.test/acs2", info.ACSURL)
+	for _, index := range []string{"0", "8", "x"} {
+		_, err = send(acs, ` AssertionConsumerServiceIndex="`+index+`"`)
+		require.ErrorIs(t, err, saml2.ErrBadACSURL)
+	}
+}
+
+func TestPOSTRequestSizeLimit(t *testing.T) {
+	idp, _ := testIdentityProvider(t)
+	x := buildTestAuthnRequestXML("_1", testSPID, "https://idp.test/sso", "https://sp.test/acs")
+	idp.MaximumDecompressedBodySize = int64(len(x))
+	_, err := idp.ValidateEncodedAuthnRequestPOST(context.Background(), encodeAuthnRequestPOST(x))
+	require.NoError(t, err)
+	_, err = idp.ValidateEncodedAuthnRequestPOST(context.Background(), encodeAuthnRequestPOST(x+" "))
+	require.ErrorIs(t, err, saml2.ErrMalformed)
+}
+
+func TestLogoutRequestNeedsNameID(t *testing.T) {
+	idp, _ := testIdentityProvider(t)
+	idp.ServiceProviders[testSPID].AllowUnsignedLogoutRequests = true
+	x := buildTestLogoutRequestXML("_1", testSPID, "https://idp.test/slo", "", "_s")
+	_, _, err := idp.ValidateEncodedLogoutRequestPOST(context.Background(), base64.StdEncoding.EncodeToString([]byte(x)))
+	require.ErrorIs(t, err, saml2.ErrMissingElement)
 }

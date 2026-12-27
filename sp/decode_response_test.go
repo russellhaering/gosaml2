@@ -122,8 +122,8 @@ func TestEncryptedAssertion(t *testing.T) {
 		AllowIDPInitiated:               true,
 		InsecureAllowIDPInitiatedReplay: true,
 		// Exercises decryption/compression against a captured fixture, not
-		// audience scoping, so it opts out explicitly rather than asserting a
-		// fixture audience.
+		// audience or issuer scoping, so it opts out explicitly.
+		InsecureSkipIssuerValidation:   true,
 		InsecureSkipAudienceValidation: true,
 	}
 
@@ -189,8 +189,8 @@ func TestCompressedResponse(t *testing.T) {
 		AllowIDPInitiated:               true,
 		InsecureAllowIDPInitiatedReplay: true,
 		// Exercises decryption/compression against a captured fixture, not
-		// audience scoping, so it opts out explicitly rather than asserting a
-		// fixture audience.
+		// audience or issuer scoping, so it opts out explicitly.
+		InsecureSkipIssuerValidation:   true,
 		InsecureSkipAudienceValidation: true,
 	}
 

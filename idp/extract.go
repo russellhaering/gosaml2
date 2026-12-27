@@ -16,17 +16,17 @@ package idp
 
 import (
 	"encoding/xml"
-	"fmt"
 
 	saml2 "github.com/russellhaering/gosaml2/v2"
+	"github.com/russellhaering/gosaml2/v2/internal/samlxml"
 	xmltree "github.com/russellhaering/gosaml2/v2/internal/xmltree"
 )
 
 // receivedAuthnRequestFromElement extracts a ReceivedAuthnRequest from a
 // samlp:AuthnRequest element.
 func receivedAuthnRequestFromElement(el *xmltree.Element) (*ReceivedAuthnRequest, error) {
-	if el.Tag != "AuthnRequest" {
-		return nil, fmt.Errorf("expected element AuthnRequest, got %s", el.Tag)
+	if err := samlxml.RequireElement(el, saml2.SAMLProtocolNamespace, "AuthnRequest"); err != nil {
+		return nil, err
 	}
 	req := &ReceivedAuthnRequest{
 		XMLName:                       xml.Name{Space: saml2.SAMLProtocolNamespace, Local: "AuthnRequest"},
@@ -64,8 +64,8 @@ func receivedAuthnRequestFromElement(el *xmltree.Element) (*ReceivedAuthnRequest
 // receivedLogoutRequestFromElement extracts a ReceivedLogoutRequest from a
 // samlp:LogoutRequest element.
 func receivedLogoutRequestFromElement(el *xmltree.Element) (*ReceivedLogoutRequest, error) {
-	if el.Tag != "LogoutRequest" {
-		return nil, fmt.Errorf("expected element LogoutRequest, got %s", el.Tag)
+	if err := samlxml.RequireElement(el, saml2.SAMLProtocolNamespace, "LogoutRequest"); err != nil {
+		return nil, err
 	}
 	req := &ReceivedLogoutRequest{
 		XMLName:      xml.Name{Space: saml2.SAMLProtocolNamespace, Local: "LogoutRequest"},

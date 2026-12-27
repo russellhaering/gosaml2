@@ -18,6 +18,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -46,19 +47,19 @@ type IdentityProvider struct {
 	// unsigned message, so this is only suitable for testing.
 	InsecureAllowUnsigned bool
 
-	// InsecureAllowMissingLogoutDestination accepts a signed LogoutRequest that
+	// InsecureAllowMissingDestination accepts a signed LogoutRequest that
 	// carries no Destination. Without one, nothing binds the request to this
 	// identity provider, so a request that a service provider signed for a
 	// different one is accepted here too.
-	InsecureAllowMissingLogoutDestination bool
+	InsecureAllowMissingDestination bool
 
 	SignatureAlgorithm     string
 	SignatureCanonicalizer dsig.Canonicalizer
 	ServiceProviders       map[string]*SPConfig
 	ClockSkew              time.Duration
 
-	// MaxIssueInstantAge bounds how old a LogoutRequest's IssueInstant may be
-	// before it is rejected, defaulting to 5 minutes.
+	// MaxIssueInstantAge bounds how old the IssueInstant of a LogoutRequest or a
+	// signed AuthnRequest may be before it is rejected, defaulting to 5 minutes.
 	MaxIssueInstantAge          time.Duration
 	AllowSHA1                   bool
 	AssertionLifetime           time.Duration
@@ -79,6 +80,11 @@ type SPConfig struct {
 	// ACSURLs are the only URLs that responses are sent to. The first is the
 	// default.
 	ACSURLs []string
+
+	// ACSURLsByIndex maps the indexes that the SP can use to choose an endpoint
+	// (AssertionConsumerServiceIndex) to URLs in ACSURLs. If it is nil, such
+	// requests get the default URL. Otherwise unknown indexes are rejected.
+	ACSURLsByIndex map[int]string
 
 	// SLOURLs are where logout requests are sent. Logout responses go to
 	// SLOResponseURLs if it is set, and otherwise here. The first of each is
@@ -122,6 +128,12 @@ type AuthnRequestInfo struct {
 	NameIDFormat string
 }
 
+// isTrue interprets an xs:boolean that validateAuthnRequestAttributes accepted.
+func isTrue(s string) bool {
+	s = strings.TrimSpace(s)
+	return s == "true" || s == "1"
+}
+
 func newAuthnRequestInfo(req *ReceivedAuthnRequest, sp *SPConfig, acsURL, relayState string) *AuthnRequestInfo {
 	info := &AuthnRequestInfo{
 		ID:         req.ID,
@@ -129,8 +141,8 @@ func newAuthnRequestInfo(req *ReceivedAuthnRequest, sp *SPConfig, acsURL, relayS
 		ACSURL:     acsURL,
 		SP:         sp,
 		RelayState: relayState,
-		ForceAuthn: req.ForceAuthn == "true" || req.ForceAuthn == "1",
-		IsPassive:  req.IsPassive == "true" || req.IsPassive == "1",
+		ForceAuthn: isTrue(req.ForceAuthn),
+		IsPassive:  isTrue(req.IsPassive),
 	}
 	if req.NameIDPolicy != nil {
 		info.NameIDFormat = req.NameIDPolicy.Format
@@ -152,7 +164,7 @@ func (idp *IdentityProvider) clockSkew() time.Duration {
 	return 60 * time.Second
 }
 
-// maxIssueInstantAge returns the configured LogoutRequest lifetime, defaulting
+// maxIssueInstantAge returns the configured request lifetime, defaulting
 // to 5 minutes.
 func (idp *IdentityProvider) maxIssueInstantAge() time.Duration {
 	if idp.MaxIssueInstantAge != 0 {
@@ -307,6 +319,10 @@ func ConfigureFromSPMetadata(ed *types.EntityDescriptor) (*SPConfig, error) {
 		if acs.Binding != saml2.BindingHttpPost {
 			continue
 		}
+		if sp.ACSURLsByIndex == nil {
+			sp.ACSURLsByIndex = map[int]string{}
+		}
+		sp.ACSURLsByIndex[acs.Index] = acs.Location
 		if acs.IsDefault {
 			sp.ACSURLs = append([]string{acs.Location}, sp.ACSURLs...)
 		} else {

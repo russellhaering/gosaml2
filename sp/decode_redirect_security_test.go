@@ -32,6 +32,7 @@ import (
 	"time"
 
 	saml2 "github.com/russellhaering/gosaml2/v2"
+	"github.com/russellhaering/gosaml2/v2/internal/redirect"
 	"github.com/russellhaering/gosaml2/v2/internal/testutil/require"
 	dsig "github.com/russellhaering/gosaml2/v2/internal/xmldsig"
 	"github.com/russellhaering/gosaml2/v2/types"
@@ -304,7 +305,7 @@ func TestVuln_UnknownSigAlg_FallsBackToSHA256(t *testing.T) {
 
 	sig := base64.StdEncoding.EncodeToString(sigBytes)
 
-	err = sp.verifyRedirectSignature("SAMLResponse", encoded, "", bogusAlg, sig)
+	err = sp.verifyRedirectSignature(redirect.FromValues("SAMLResponse", encoded, "", bogusAlg, sig))
 
 	if err == nil {
 		t.Error("SECURITY ISSUE: verifyRedirectSignature accepted a bogus SigAlg URI " +
@@ -343,7 +344,7 @@ func TestVuln_SigAlg_SHA1Downgrade(t *testing.T) {
 
 	sig := base64.StdEncoding.EncodeToString(sigBytes)
 
-	err = sp.verifyRedirectSignature("SAMLResponse", encoded, "", sigAlg, sig)
+	err = sp.verifyRedirectSignature(redirect.FromValues("SAMLResponse", encoded, "", sigAlg, sig))
 
 	if err == nil {
 		t.Error("SECURITY ISSUE: verifyRedirectSignature accepted SHA1 signature. " +
@@ -379,7 +380,7 @@ func TestVuln_SignatureBypassPartialParams(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			err := sp.verifyRedirectSignature("SAMLResponse", encoded, "", tc.sigAlg, tc.sig)
+			err := sp.verifyRedirectSignature(redirect.FromValues("SAMLResponse", encoded, "", tc.sigAlg, tc.sig))
 			if err == nil {
 				t.Errorf("SECURITY ISSUE: verifyRedirectSignature accepted request with sigAlg=%q sig=%q",
 					tc.sigAlg, tc.sig)
@@ -505,7 +506,7 @@ func TestVuln_ExpiredIDPCertificateAccepted(t *testing.T) {
 	encoded := deflateAndEncode(t, xmlMsg)
 	sigAlg, sig := signRedirectParams(t, key, crypto.SHA256, "SAMLResponse", encoded, "")
 
-	err = sp.verifyRedirectSignature("SAMLResponse", encoded, "", sigAlg, sig)
+	err = sp.verifyRedirectSignature(redirect.FromValues("SAMLResponse", encoded, "", sigAlg, sig))
 
 	if err == nil {
 		t.Error("SECURITY ISSUE: verifyRedirectSignature accepted a signature from an " +
@@ -548,7 +549,7 @@ func TestVuln_NotYetValidIDPCertificateAccepted(t *testing.T) {
 	encoded := deflateAndEncode(t, xmlMsg)
 	sigAlg, sig := signRedirectParams(t, key, crypto.SHA256, "SAMLResponse", encoded, "")
 
-	err = sp.verifyRedirectSignature("SAMLResponse", encoded, "", sigAlg, sig)
+	err = sp.verifyRedirectSignature(redirect.FromValues("SAMLResponse", encoded, "", sigAlg, sig))
 
 	if err == nil {
 		t.Error("SECURITY ISSUE: verifyRedirectSignature accepted a signature from a " +
@@ -734,7 +735,7 @@ func TestRedirect_TamperedMessageRejected(t *testing.T) {
 		tampered = encoded[:5] + "Y" + encoded[6:]
 	}
 
-	err := sp.verifyRedirectSignature("SAMLResponse", tampered, "", sigAlg, sig)
+	err := sp.verifyRedirectSignature(redirect.FromValues("SAMLResponse", tampered, "", sigAlg, sig))
 	require.Error(t, err, "Tampered message should fail signature verification")
 	t.Logf("Correctly rejected tampered message: %v", err)
 }
@@ -752,7 +753,7 @@ func TestRedirect_WrongKeyRejected(t *testing.T) {
 	encoded := deflateAndEncode(t, xmlMsg)
 	sigAlg, sig := signRedirectParams(t, wrongKey, crypto.SHA256, "SAMLResponse", encoded, "")
 
-	err = sp.verifyRedirectSignature("SAMLResponse", encoded, "", sigAlg, sig)
+	err = sp.verifyRedirectSignature(redirect.FromValues("SAMLResponse", encoded, "", sigAlg, sig))
 	require.Error(t, err, "Wrong key should fail signature verification")
 	require.Contains(t, err.Error(), "signature verification failed")
 	t.Logf("Correctly rejected wrong key: %v", err)
@@ -810,7 +811,7 @@ func TestVuln_AlgorithmConfusion_SignSHA512ClaimSHA256(t *testing.T) {
 	require.NoError(t, err)
 	sig := base64.StdEncoding.EncodeToString(sigBytes)
 
-	err = sp.verifyRedirectSignature("SAMLResponse", encoded, "", claimedSigAlg, sig)
+	err = sp.verifyRedirectSignature(redirect.FromValues("SAMLResponse", encoded, "", claimedSigAlg, sig))
 	require.Error(t, err, "Algorithm confusion (sign SHA512, claim SHA256) should fail")
 	t.Logf("Correctly rejected algorithm confusion: %v", err)
 }
@@ -888,10 +889,10 @@ func TestRedirect_InvalidBase64Signature(t *testing.T) {
 	xmlMsg := makeLogoutResponseXML("https://idp.example.com", "https://sp.example.com/slo", saml2.StatusCodeSuccess)
 	encoded := deflateAndEncode(t, xmlMsg)
 
-	err := sp.verifyRedirectSignature(
+	err := sp.verifyRedirectSignature(redirect.FromValues(
 		"SAMLResponse", encoded, "",
 		dsig.RSASHA256SignatureMethod, "not!valid!base64===",
-	)
+	))
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "cannot decode redirect signature")
 }
@@ -905,7 +906,7 @@ func TestRedirect_EmptyNoCertificates(t *testing.T) {
 	encoded := deflateAndEncode(t, xmlMsg)
 	sigAlg, sig := signRedirectParams(t, key, crypto.SHA256, "SAMLResponse", encoded, "")
 
-	err := sp.verifyRedirectSignature("SAMLResponse", encoded, "", sigAlg, sig)
+	err := sp.verifyRedirectSignature(redirect.FromValues("SAMLResponse", encoded, "", sigAlg, sig))
 	require.Error(t, err)
 	t.Logf("No certs error: %v", err)
 }

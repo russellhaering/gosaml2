@@ -886,8 +886,8 @@ func TestSecurityConditions_AssertionIssuerMismatch(t *testing.T) {
 	require.ErrorIs(t, err, saml2.ErrBadIssuer)
 }
 
-// Test 34: Empty IDPEntityID skips issuer validation.
-func TestSecurityConditions_EmptyIDPEntityIDSkipsIssuerValidation(t *testing.T) {
+// Test 34: an unset IDPEntityID is an error unless the check is turned off.
+func TestSecurityConditions_EmptyIDPEntityIDFailsClosed(t *testing.T) {
 	sp := setupSPWithTracker(t)
 	sp.IDPEntityID = ""
 
@@ -901,7 +901,11 @@ func TestSecurityConditions_EmptyIDPEntityIDSkipsIssuerValidation(t *testing.T) 
 
 	encoded := signAndEncode(t, responseXML, sp)
 	_, err := sp.ValidateEncodedResponse(context.Background(), encoded)
-	require.NoError(t, err, "Empty IDPEntityID should skip issuer validation")
+	require.ErrorIs(t, err, saml2.ErrBadIssuer)
+
+	sp.InsecureSkipIssuerValidation = true
+	_, err = sp.ValidateEncodedResponse(context.Background(), encoded)
+	require.NoError(t, err)
 }
 
 // ============================================================================

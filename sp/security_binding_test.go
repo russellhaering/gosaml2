@@ -32,6 +32,7 @@ import (
 	"time"
 
 	saml2 "github.com/russellhaering/gosaml2/v2"
+	"github.com/russellhaering/gosaml2/v2/internal/redirect"
 	"github.com/russellhaering/gosaml2/v2/internal/testutil/require"
 	dsig "github.com/russellhaering/gosaml2/v2/internal/xmldsig"
 )
@@ -318,7 +319,7 @@ func TestSecurityBinding_Redirect_ParameterOrderManipulation(t *testing.T) {
 	// The verifier builds the signed content in the canonical order
 	// (SAMLResponse, RelayState, SigAlg), so a signature made with wrong
 	// order should fail.
-	err = sp.verifyRedirectSignature("SAMLResponse", encoded, relayState, sigAlg, wrongSig)
+	err = sp.verifyRedirectSignature(redirect.FromValues("SAMLResponse", encoded, relayState, sigAlg, wrongSig))
 	require.Error(t, err, "signature with wrong parameter order should fail verification")
 }
 
@@ -334,7 +335,7 @@ func TestSecurityBinding_Redirect_SHA1DowngradeBlocked(t *testing.T) {
 	sigAlg, sig := signRedirectParams(t, key, crypto.SHA1, "SAMLResponse", encoded, "")
 	require.Equal(t, dsig.RSASHA1SignatureMethod, sigAlg)
 
-	err := sp.verifyRedirectSignature("SAMLResponse", encoded, "", sigAlg, sig)
+	err := sp.verifyRedirectSignature(redirect.FromValues("SAMLResponse", encoded, "", sigAlg, sig))
 	require.Error(t, err, "SHA1 should be rejected when AllowSHA1=false")
 	require.Contains(t, err.Error(), "SHA1", "error should mention SHA1 rejection")
 }
@@ -350,7 +351,7 @@ func TestSecurityBinding_Redirect_UnknownSigAlg(t *testing.T) {
 	bogusSigAlg := "http://www.w3.org/2099/bogus#rsa-sha999"
 	fakeSig := base64.StdEncoding.EncodeToString([]byte("fakesignature"))
 
-	err := sp.verifyRedirectSignature("SAMLResponse", encoded, "", bogusSigAlg, fakeSig)
+	err := sp.verifyRedirectSignature(redirect.FromValues("SAMLResponse", encoded, "", bogusSigAlg, fakeSig))
 	require.Error(t, err, "unknown SigAlg URI should be rejected")
 	require.Contains(t, err.Error(), "unsupported or unrecognized signature algorithm",
 		"error should indicate unrecognized algorithm")

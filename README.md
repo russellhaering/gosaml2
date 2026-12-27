@@ -170,7 +170,8 @@ gosaml2 v2 is secure by default:
 | Encrypted assertions in unsigned responses | **Rejected** | Not overridable |
 | RSA PKCS#1 v1.5 key transport, 3DES | **Rejected** | Not overridable |
 | Issuing unsigned assertions or logout messages (IdP) | **Refused** | `InsecureAllowUnsigned: true` |
-| Destination on signed logout requests (IdP) | **Required** | `InsecureAllowMissingLogoutDestination: true` |
+| Destination on signed requests (IdP) | **Required** | `InsecureAllowMissingDestination: true` |
+| Issuer validation | **Required** | `InsecureSkipIssuerValidation: true` |
 | Clock skew tolerance | **60 seconds** | `ClockSkew: duration` |
 
 ## Examples

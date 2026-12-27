@@ -22,6 +22,17 @@ import (
 	saml2 "github.com/russellhaering/gosaml2/v2"
 )
 
+// consumeLogoutRequest records a request in the AssertionReplayCache, if there is
+// one, so that a captured request cannot be used to end later sessions. Unsigned
+// requests are not recorded, since anyone could fill the cache with them.
+func (sp *ServiceProvider) consumeLogoutRequest(ctx context.Context, request *saml2.LogoutRequest) error {
+	if sp.AssertionReplayCache == nil || !request.SignatureValidated {
+		return nil
+	}
+	expiresAt := request.IssueInstant.Add(sp.maxIssueInstantAge() + sp.clockSkew())
+	return sp.AssertionReplayCache.ConsumeAssertion(ctx, request.ID, expiresAt)
+}
+
 func (sp *ServiceProvider) validateLogoutRequestAttributes(request *saml2.LogoutRequest) error {
 	if err := sp.validateLogoutDestination("LogoutRequest", request.Destination, request.SignatureValidated); err != nil {
 		return err
@@ -32,6 +43,16 @@ func (sp *ServiceProvider) validateLogoutRequestAttributes(request *saml2.Logout
 			Reason: saml2.ErrBadVersion,
 			Detail: fmt.Sprintf("expected 2.0, got %s", request.Version),
 		}
+	}
+
+	if request.ID == "" {
+		return &saml2.ValidationError{Reason: saml2.ErrMissingElement, Detail: "LogoutRequest ID attribute"}
+	}
+
+	// Without a NameID, an application could end the wrong sessions or all of
+	// them. EncryptedID is not supported.
+	if request.NameID == nil || request.NameID.Value == "" {
+		return &saml2.ValidationError{Reason: saml2.ErrMissingElement, Detail: "LogoutRequest NameID"}
 	}
 
 	return nil
@@ -74,6 +95,9 @@ func (sp *ServiceProvider) ValidateEncodedLogoutRequestPOST(ctx context.Context,
 
 	err = sp.ValidateDecodedLogoutRequest(decodedRequest)
 	if err != nil {
+		return nil, err
+	}
+	if err := sp.consumeLogoutRequest(ctx, decodedRequest); err != nil {
 		return nil, err
 	}
 

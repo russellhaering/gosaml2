@@ -37,6 +37,7 @@ func decodedLogoutRequest(issuer string, issueInstant time.Time, destination str
 		IssueInstant: issueInstant,
 		Destination:  destination,
 		Issuer:       &types.Issuer{Value: issuer},
+		NameID:       &types.NameID{Value: "user@example.com"},
 	}
 }
 

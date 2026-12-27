@@ -26,6 +26,7 @@ import (
 	"time"
 
 	saml2 "github.com/russellhaering/gosaml2/v2"
+	"github.com/russellhaering/gosaml2/v2/internal/redirect"
 	"github.com/russellhaering/gosaml2/v2/internal/testutil/require"
 	dsig "github.com/russellhaering/gosaml2/v2/internal/xmldsig"
 )
@@ -93,7 +94,7 @@ func TestRedirect_SigAlgKeyFamilyMismatch_Rejected(t *testing.T) {
 	require.NoError(t, err)
 	sig := base64.StdEncoding.EncodeToString(sigBytes)
 
-	err = sp.verifyRedirectSignature("SAMLResponse", encoded, "", bogusAlg, sig)
+	err = sp.verifyRedirectSignature(redirect.FromValues("SAMLResponse", encoded, "", bogusAlg, sig))
 	require.Error(t, err,
 		"an RSA signature presented under an ECDSA SigAlg must be rejected")
 }
@@ -106,5 +107,5 @@ func TestRedirect_SigAlgKeyFamilyMatch_Accepted(t *testing.T) {
 	encoded := deflateAndEncode(t, `<samlp:LogoutResponse xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol"/>`)
 	sigAlg, sig := signRedirectParams(t, key, crypto.SHA256, "SAMLResponse", encoded, "")
 
-	require.NoError(t, sp.verifyRedirectSignature("SAMLResponse", encoded, "", sigAlg, sig))
+	require.NoError(t, sp.verifyRedirectSignature(redirect.FromValues("SAMLResponse", encoded, "", sigAlg, sig)))
 }

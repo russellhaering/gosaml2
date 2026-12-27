@@ -167,11 +167,8 @@ func (sp *ServiceProvider) Validate(response *types.Response) error {
 		return &saml2.ValidationError{Reason: saml2.ErrMissingElement, Detail: "Issuer"}
 	}
 
-	if sp.IDPEntityID != "" && response.Issuer.Value != sp.IDPEntityID {
-		return &saml2.ValidationError{
-			Reason: saml2.ErrBadIssuer,
-			Detail: fmt.Sprintf("expected %s, got %s", sp.IDPEntityID, response.Issuer.Value),
-		}
+	if err := sp.validateIssuer(response.Issuer); err != nil {
+		return err
 	}
 
 	status := response.Status
@@ -206,11 +203,8 @@ func (sp *ServiceProvider) Validate(response *types.Response) error {
 		if issuer == nil {
 			return &saml2.ValidationError{Reason: saml2.ErrMissingElement, Detail: "Issuer"}
 		}
-		if sp.IDPEntityID != "" && assertion.Issuer.Value != sp.IDPEntityID {
-			return &saml2.ValidationError{
-				Reason: saml2.ErrBadIssuer,
-				Detail: fmt.Sprintf("expected %s, got %s", sp.IDPEntityID, issuer.Value),
-			}
+		if err := sp.validateIssuer(assertion.Issuer); err != nil {
+			return err
 		}
 
 		subject := assertion.Subject
@@ -406,11 +400,8 @@ func (sp *ServiceProvider) ValidateDecodedLogoutResponse(response *types.LogoutR
 		return &saml2.ValidationError{Reason: saml2.ErrMissingElement, Detail: "Issuer"}
 	}
 
-	if sp.IDPEntityID != "" && response.Issuer.Value != sp.IDPEntityID {
-		return &saml2.ValidationError{
-			Reason: saml2.ErrBadIssuer,
-			Detail: fmt.Sprintf("expected %s, got %s", sp.IDPEntityID, response.Issuer.Value),
-		}
+	if err := sp.validateIssuer(response.Issuer); err != nil {
+		return err
 	}
 
 	status := response.Status
@@ -479,11 +470,8 @@ func (sp *ServiceProvider) ValidateDecodedLogoutRequest(request *saml2.LogoutReq
 		return &saml2.ValidationError{Reason: saml2.ErrMissingElement, Detail: "Issuer"}
 	}
 
-	if sp.IDPEntityID != "" && request.Issuer.Value != sp.IDPEntityID {
-		return &saml2.ValidationError{
-			Reason: saml2.ErrBadIssuer,
-			Detail: fmt.Sprintf("expected %s, got %s", sp.IDPEntityID, request.Issuer.Value),
-		}
+	if err := sp.validateIssuer(request.Issuer); err != nil {
+		return err
 	}
 
 	if request.NotOnOrAfter != "" {
@@ -698,4 +686,27 @@ func latestBearerExpiry(subject *types.Subject) time.Time {
 		}
 	}
 	return latest
+}
+
+// validateIssuer checks that a message or assertion was issued by the configured
+// identity provider. Trusting its certificate is not enough, because some
+// providers sign for many tenants with the same key.
+func (sp *ServiceProvider) validateIssuer(issuer *types.Issuer) error {
+	if sp.IDPEntityID == "" {
+		if sp.InsecureSkipIssuerValidation {
+			return nil
+		}
+		return &saml2.ValidationError{
+			Reason: saml2.ErrBadIssuer,
+			Detail: "IDPEntityID is not configured, so the issuer cannot be checked: set it, " +
+				"or InsecureSkipIssuerValidation to rely on IDPCertificates alone",
+		}
+	}
+	if issuer.Value != sp.IDPEntityID {
+		return &saml2.ValidationError{
+			Reason: saml2.ErrBadIssuer,
+			Detail: fmt.Sprintf("expected %s, got %s", sp.IDPEntityID, issuer.Value),
+		}
+	}
+	return nil
 }

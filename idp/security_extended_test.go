@@ -237,7 +237,7 @@ func TestSecurityIdP_KeyDescriptorMissingUse(t *testing.T) {
 // when IDPEntityID is empty
 // ---------------------------------------------------------------------------
 
-func TestSecurityIdP_EmptyIDPEntityIDSkipsIssuerCheck(t *testing.T) {
+func TestSecurityIdP_EmptyIDPEntityIDFailsClosed(t *testing.T) {
 	idpKS := testKeyStore(t, testTime)
 	spKS := testKeyStore(t, testTime)
 
@@ -262,7 +262,7 @@ func TestSecurityIdP_EmptyIDPEntityIDSkipsIssuerCheck(t *testing.T) {
 		},
 	}
 
-	// SP with empty IDPEntityID - skips issuer check
+	// SP with empty IDPEntityID
 	spInst := &sp.ServiceProvider{
 		EntityID:                        "https://sp.test/metadata",
 		ACSURL:                          "https://sp.test/acs",
@@ -286,10 +286,13 @@ func TestSecurityIdP_EmptyIDPEntityIDSkipsIssuerCheck(t *testing.T) {
 	docBytes := doc.XML
 	encodedResponse := base64.StdEncoding.EncodeToString(docBytes)
 
-	// When IDPEntityID is empty, the SP will NOT check the issuer, so this
-	// succeeds despite the wrong issuer.
+	// The issuer cannot be checked, so nothing is accepted by default.
+	_, err = spInst.ValidateEncodedResponse(context.Background(), encodedResponse)
+	require.ErrorIs(t, err, saml2.ErrBadIssuer)
+
+	spInst.InsecureSkipIssuerValidation = true
 	resp, err := spInst.ValidateEncodedResponse(context.Background(), encodedResponse)
-	require.NoError(t, err, "empty IDPEntityID skips issuer check - potential impersonation vector")
+	require.NoError(t, err)
 	require.Equal(t, "https://evil-idp.test/metadata", resp.Issuer.Value)
 }
 

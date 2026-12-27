@@ -25,7 +25,9 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
-	"net/url"
+	"net/http"
+
+	"github.com/russellhaering/gosaml2/v2/internal/redirect"
 
 	"github.com/russellhaering/gosaml2/v2/internal/samlxml"
 
@@ -36,9 +38,8 @@ import (
 
 // verifyRedirectSignature verifies the signature on an HTTP-Redirect binding
 // message per SAML Bindings §3.4.4.1.
-func (sp *ServiceProvider) verifyRedirectSignature(
-	paramName, encodedMessage, relayState, sigAlg, signature string,
-) error {
+func (sp *ServiceProvider) verifyRedirectSignature(q *redirect.Query) error {
+	sigAlg, signature := q.SigAlg, q.Signature
 	if sp.InsecureSkipSignatureValidation {
 		return nil
 	}
@@ -51,15 +52,6 @@ func (sp *ServiceProvider) verifyRedirectSignature(
 	if err != nil {
 		return fmt.Errorf("cannot decode redirect signature: %v", err)
 	}
-
-	// Build the signed string in the required parameter order.
-	var buf bytes.Buffer
-	buf.WriteString(url.QueryEscape(paramName) + "=" + url.QueryEscape(encodedMessage))
-	if relayState != "" {
-		buf.WriteString("&" + url.QueryEscape("RelayState") + "=" + url.QueryEscape(relayState))
-	}
-	buf.WriteString("&" + url.QueryEscape("SigAlg") + "=" + url.QueryEscape(sigAlg))
-	signedContent := buf.Bytes()
 
 	// Determine hash algorithm from SigAlg URI.
 	hash := saml2.SignatureAlgorithmHash(sigAlg)
@@ -85,7 +77,7 @@ func (sp *ServiceProvider) verifyRedirectSignature(
 	}
 
 	hashed := hash.New()
-	hashed.Write(signedContent)
+	hashed.Write([]byte(q.SignedContent))
 	digest := hashed.Sum(nil)
 
 	now := sp.now()
@@ -156,14 +148,32 @@ func (sp *ServiceProvider) decodeRedirectMessage(encoded string) ([]byte, error)
 
 // ValidateEncodedLogoutResponseRedirect validates a SAML LogoutResponse
 // received via HTTP-Redirect binding.
+//
+// It has to assume that the sender percent-encoded the query as Go does, and
+// cannot detect repeated parameters. Prefer ValidateLogoutResponseRedirect.
 func (sp *ServiceProvider) ValidateEncodedLogoutResponseRedirect(
 	ctx context.Context, samlResponse, relayState, sigAlg, signature string,
 ) (*types.LogoutResponse, error) {
-	if err := sp.verifyRedirectSignature("SAMLResponse", samlResponse, relayState, sigAlg, signature); err != nil {
+	return sp.validateLogoutResponseRedirect(ctx, redirect.FromValues("SAMLResponse", samlResponse, relayState, sigAlg, signature))
+}
+
+// ValidateLogoutResponseRedirect validates a SAML LogoutResponse received via the
+// HTTP-Redirect binding. It reads the query string of r, and rejects one that
+// repeats a SAML parameter.
+func (sp *ServiceProvider) ValidateLogoutResponseRedirect(r *http.Request) (*types.LogoutResponse, error) {
+	q, err := redirect.Parse(r.URL.RawQuery, "SAMLResponse")
+	if err != nil {
+		return nil, &saml2.ValidationError{Reason: saml2.ErrMalformed, Detail: err.Error()}
+	}
+	return sp.validateLogoutResponseRedirect(r.Context(), q)
+}
+
+func (sp *ServiceProvider) validateLogoutResponseRedirect(ctx context.Context, q *redirect.Query) (*types.LogoutResponse, error) {
+	if err := sp.verifyRedirectSignature(q); err != nil {
 		return nil, err
 	}
 
-	raw, err := sp.decodeRedirectMessage(samlResponse)
+	raw, err := sp.decodeRedirectMessage(q.Message)
 	if err != nil {
 		return nil, err
 	}
@@ -192,14 +202,32 @@ func (sp *ServiceProvider) ValidateEncodedLogoutResponseRedirect(
 
 // ValidateEncodedLogoutRequestRedirect validates a SAML LogoutRequest
 // received via HTTP-Redirect binding.
+//
+// It has to assume that the sender percent-encoded the query as Go does, and
+// cannot detect repeated parameters. Prefer ValidateLogoutRequestRedirect.
 func (sp *ServiceProvider) ValidateEncodedLogoutRequestRedirect(
 	ctx context.Context, samlRequest, relayState, sigAlg, signature string,
 ) (*saml2.LogoutRequest, error) {
-	if err := sp.verifyRedirectSignature("SAMLRequest", samlRequest, relayState, sigAlg, signature); err != nil {
+	return sp.validateLogoutRequestRedirect(ctx, redirect.FromValues("SAMLRequest", samlRequest, relayState, sigAlg, signature))
+}
+
+// ValidateLogoutRequestRedirect validates a SAML LogoutRequest received via the
+// HTTP-Redirect binding. It reads the query string of r, and rejects one that
+// repeats a SAML parameter.
+func (sp *ServiceProvider) ValidateLogoutRequestRedirect(r *http.Request) (*saml2.LogoutRequest, error) {
+	q, err := redirect.Parse(r.URL.RawQuery, "SAMLRequest")
+	if err != nil {
+		return nil, &saml2.ValidationError{Reason: saml2.ErrMalformed, Detail: err.Error()}
+	}
+	return sp.validateLogoutRequestRedirect(r.Context(), q)
+}
+
+func (sp *ServiceProvider) validateLogoutRequestRedirect(ctx context.Context, q *redirect.Query) (*saml2.LogoutRequest, error) {
+	if err := sp.verifyRedirectSignature(q); err != nil {
 		return nil, err
 	}
 
-	raw, err := sp.decodeRedirectMessage(samlRequest)
+	raw, err := sp.decodeRedirectMessage(q.Message)
 	if err != nil {
 		return nil, err
 	}
@@ -216,6 +244,9 @@ func (sp *ServiceProvider) ValidateEncodedLogoutRequestRedirect(
 	request.SignatureValidated = !sp.InsecureSkipSignatureValidation
 
 	if err := sp.ValidateDecodedLogoutRequest(request); err != nil {
+		return nil, err
+	}
+	if err := sp.consumeLogoutRequest(ctx, request); err != nil {
 		return nil, err
 	}
 

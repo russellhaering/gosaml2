@@ -20,6 +20,7 @@ import (
 	"time"
 
 	saml2 "github.com/russellhaering/gosaml2/v2"
+	"github.com/russellhaering/gosaml2/v2/internal/samlxml"
 	xmltree "github.com/russellhaering/gosaml2/v2/internal/xmltree"
 	"github.com/russellhaering/gosaml2/v2/types"
 )
@@ -27,12 +28,8 @@ import (
 // logoutRequestFromElement extracts a LogoutRequest from a
 // samlp:LogoutRequest element.
 func logoutRequestFromElement(el *xmltree.Element) (*saml2.LogoutRequest, error) {
-	if el == nil || el.Tag != "LogoutRequest" {
-		tag := "<nil>"
-		if el != nil {
-			tag = el.Tag
-		}
-		return nil, fmt.Errorf("saml: expected element LogoutRequest, got %s", tag)
+	if err := samlxml.RequireElement(el, saml2.SAMLProtocolNamespace, "LogoutRequest"); err != nil {
+		return nil, err
 	}
 
 	req := &saml2.LogoutRequest{
@@ -72,6 +69,11 @@ func logoutRequestFromElement(el *xmltree.Element) (*saml2.LogoutRequest, error)
 			NameQualifier:   nameID.SelectAttrValue("NameQualifier", ""),
 			SPNameQualifier: nameID.SelectAttrValue("SPNameQualifier", ""),
 			Value:           nameID.Text(),
+		}
+	}
+	for _, child := range el.ChildElements() {
+		if child.Tag == "SessionIndex" {
+			req.SessionIndexes = append(req.SessionIndexes, child.Text())
 		}
 	}
 	return req, nil

@@ -57,9 +57,9 @@ func resolveNamespace(el *xmltree.Element) string {
 	return ""
 }
 
-// requireElement checks the root element's local name and namespace, like
+// RequireElement checks the root element's local name and namespace, like
 // encoding/xml did for the struct XMLName fields.
-func requireElement(el *xmltree.Element, namespace, local string) error {
+func RequireElement(el *xmltree.Element, namespace, local string) error {
 	if el == nil {
 		return fmt.Errorf("saml: missing element %s", local)
 	}
@@ -122,7 +122,7 @@ func parseTimePtrAttr(el *xmltree.Element, key string) (*time.Time, error) {
 
 // ResponseFromElement extracts a Response from a samlp:Response element.
 func ResponseFromElement(el *xmltree.Element) (*types.Response, error) {
-	if err := requireElement(el, ProtocolNamespace, "Response"); err != nil {
+	if err := RequireElement(el, ProtocolNamespace, "Response"); err != nil {
 		return nil, err
 	}
 	issueInstant, err := parseTimeAttr(el, "IssueInstant")
@@ -169,7 +169,7 @@ func ResponseFromElement(el *xmltree.Element) (*types.Response, error) {
 // LogoutResponseFromElement extracts a LogoutResponse from a
 // samlp:LogoutResponse element.
 func LogoutResponseFromElement(el *xmltree.Element) (*types.LogoutResponse, error) {
-	if err := requireElement(el, ProtocolNamespace, "LogoutResponse"); err != nil {
+	if err := RequireElement(el, ProtocolNamespace, "LogoutResponse"); err != nil {
 		return nil, err
 	}
 	issueInstant, err := parseTimeAttr(el, "IssueInstant")
@@ -201,7 +201,7 @@ func LogoutResponseFromElement(el *xmltree.Element) (*types.LogoutResponse, erro
 
 // AssertionFromElement extracts an Assertion from a saml:Assertion element.
 func AssertionFromElement(el *xmltree.Element) (*types.Assertion, error) {
-	if err := requireElement(el, AssertionNamespace, "Assertion"); err != nil {
+	if err := RequireElement(el, AssertionNamespace, "Assertion"); err != nil {
 		return nil, err
 	}
 	return assertionFromElementNoNSCheck(el)
@@ -449,7 +449,7 @@ func authnStatementFromElement(el *xmltree.Element) (*types.AuthnStatement, erro
 // UnverifiedBaseResponseFromElement extracts the pre-validation routing
 // attributes of a Response, including all assertion audiences.
 func UnverifiedBaseResponseFromElement(el *xmltree.Element) (*types.UnverifiedBaseResponse, error) {
-	if err := requireElement(el, ProtocolNamespace, "Response"); err != nil {
+	if err := RequireElement(el, ProtocolNamespace, "Response"); err != nil {
 		return nil, err
 	}
 	resp := &types.UnverifiedBaseResponse{
