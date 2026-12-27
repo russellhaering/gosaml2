@@ -936,12 +936,7 @@ func TestMultipleEncryptedKeyElements(t *testing.T) {
 // ============================================================================
 
 func TestAES128GCMDeclaredBut256BitKey(t *testing.T) {
-	// Test 28: aes128-gcm declared but 256-bit key decrypted.
-	// aes.NewCipher accepts any valid AES key size (16, 24, 32 bytes).
-	// With GCM, the nonce size is always 12 regardless of key size.
-	// The mismatch is between the algorithm URI and the actual key size,
-	// but Go's AES doesn't enforce this -- the decryption will simply
-	// fail because the wrong key size produces wrong plaintext/auth tag.
+	// The key must have the length that the declared algorithm calls for.
 	key, tlsCert, certBytes := cryptoTestKeyPair(t)
 
 	plaintext := `<saml2:Assertion xmlns:saml2="urn:oasis:names:tc:SAML:2.0:assertion" Version="2.0" ID="_a1"><saml2:Issuer>test</saml2:Issuer></saml2:Assertion>`
@@ -953,13 +948,9 @@ func TestAES128GCMDeclaredBut256BitKey(t *testing.T) {
 
 	ea := encryptAssertionWithKey(t, plaintext, aesKey, &key.PublicKey, certBytes, types.MethodAES128GCM, types.MethodRSAOAEP)
 
-	// The AES key encrypted via RSA-OAEP is 32 bytes; aes.NewCipher(32) returns
-	// AES-256, which is valid. The declared algorithm says aes128-gcm but the
-	// actual key is 256-bit. This should still decrypt successfully since Go's
-	// AES-GCM doesn't validate the algorithm URI against key size.
-	result, err := ea.DecryptBytes(tlsCert)
-	require.NoError(t, err)
-	require.Equal(t, plaintext, string(result))
+	_, err = ea.DecryptBytes(tlsCert)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "requires a 16 byte key, got 32")
 }
 
 // ============================================================================
@@ -1253,9 +1244,7 @@ func TestDecryptsToWrongRootElement(t *testing.T) {
 }
 
 func TestAESKeyOfWrongSize(t *testing.T) {
-	// Test 47: AES key of wrong size (aes128 declared, 192-bit key).
-	// Go's aes.NewCipher accepts 16, 24, or 32 byte keys; a 192-bit (24-byte)
-	// key is valid for AES but mismatches the aes128-gcm declaration.
+	// The key must have the length that the declared algorithm calls for.
 	key, tlsCert, certBytes := cryptoTestKeyPair(t)
 
 	plaintext := `<saml2:Assertion xmlns:saml2="urn:oasis:names:tc:SAML:2.0:assertion" Version="2.0" ID="_a1"><saml2:Issuer>test</saml2:Issuer></saml2:Assertion>`
@@ -1267,11 +1256,9 @@ func TestAESKeyOfWrongSize(t *testing.T) {
 
 	ea := encryptAssertionWithKey(t, plaintext, aesKey, &key.PublicKey, certBytes, types.MethodAES128GCM, types.MethodRSAOAEP)
 
-	// Go accepts 24-byte key for AES, so this will decrypt successfully
-	// (the algorithm URI doesn't enforce key size).
-	result, err := ea.DecryptBytes(tlsCert)
-	require.NoError(t, err)
-	require.Equal(t, plaintext, string(result))
+	_, err = ea.DecryptBytes(tlsCert)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "requires a 16 byte key, got 24")
 }
 
 func TestTruncatedRSAOAEPCiphertext(t *testing.T) {

@@ -16,6 +16,7 @@ package types
 
 import (
 	"bytes"
+	"crypto/aes"
 	"crypto/cipher"
 	"crypto/tls"
 	"encoding/base64"
@@ -48,9 +49,17 @@ func (ea *EncryptedAssertion) DecryptBytes(cert *tls.Certificate) ([]byte, error
 		// https://www.w3.org/TR/2002/REC-xmlenc-core-20021210/Overview.html#sec-Extensions-to-KeyInfo
 		ek = &ea.DetEncryptedKey
 	}
-	k, err := ek.DecryptSymmetricKey(cert)
+	key, err := ek.decryptKey(cert)
 	if err != nil {
 		return nil, fmt.Errorf("cannot decrypt, error retrieving private key: %s", err)
+	}
+	// Don't let a shorter key stand in for the one the algorithm calls for.
+	if want := aesKeySize(ea.EncryptionMethod.Algorithm); want != 0 && len(key) != want {
+		return nil, fmt.Errorf("%s requires a %d byte key, got %d", ea.EncryptionMethod.Algorithm, want, len(key))
+	}
+	k, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
 	}
 
 	switch ea.EncryptionMethod.Algorithm {
@@ -98,6 +107,20 @@ func (ea *EncryptedAssertion) DecryptBytes(cert *tls.Certificate) ([]byte, error
 	default:
 		return nil, fmt.Errorf("unknown symmetric encryption method %#v", ea.EncryptionMethod.Algorithm)
 	}
+}
+
+// aesKeySize returns the key size in bytes for an encryption method, or 0 if it
+// is not a supported one.
+func aesKeySize(algorithm string) int {
+	switch algorithm {
+	case MethodAES128GCM, MethodAES128CBC:
+		return 16
+	case MethodAES192GCM:
+		return 24
+	case MethodAES256GCM, MethodAES256CBC:
+		return 32
+	}
+	return 0
 }
 
 // removePadding removes padding from CBC-decrypted data.

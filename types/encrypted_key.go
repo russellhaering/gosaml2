@@ -167,8 +167,17 @@ func debugKeyFp(keyBytes []byte) string {
 	return ret
 }
 
-// DecryptSymmetricKey returns the private key contained in the EncryptedKey document
+// DecryptSymmetricKey returns an AES cipher that uses the key contained in the
+// EncryptedKey.
 func (ek *EncryptedKey) DecryptSymmetricKey(cert *tls.Certificate) (cipher.Block, error) {
+	key, err := ek.decryptKey(cert)
+	if err != nil {
+		return nil, err
+	}
+	return aes.NewCipher(key)
+}
+
+func (ek *EncryptedKey) decryptKey(cert *tls.Certificate) ([]byte, error) {
 	if len(cert.Certificate) < 1 {
 		return nil, fmt.Errorf("decryption tls.Certificate has no public certs attached")
 	}
@@ -213,12 +222,7 @@ func (ek *EncryptedKey) DecryptSymmetricKey(cert *tls.Certificate) (cipher.Block
 				return nil, fmt.Errorf("rsa internal error: %v", err)
 			}
 
-			b, err := aes.NewCipher(pt)
-			if err != nil {
-				return nil, err
-			}
-
-			return b, nil
+			return pt, nil
 		case MethodRSAv1_5:
 			// RSA PKCS#1 v1.5 key transport is vulnerable to Bleichenbacher's
 			// chosen-ciphertext attack (CWE-780). It is no longer accepted.
