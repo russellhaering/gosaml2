@@ -1,10 +1,10 @@
 # gosaml2
 
 [![Build Status](https://github.com/russellhaering/gosaml2/actions/workflows/test.yml/badge.svg?branch=v2)](https://github.com/russellhaering/gosaml2/actions/workflows/test.yml?query=branch%3Av2)
-> [!NOTE]
-> v2 is in beta. Its API may still change before v2.0.0. The `idp` package is experimental and may change after that too. The previous version, which is still supported, is on the [`main`](https://github.com/russellhaering/gosaml2/tree/main) branch.
-
 [![GoDoc](https://pkg.go.dev/badge/github.com/russellhaering/gosaml2/v2)](https://pkg.go.dev/github.com/russellhaering/gosaml2/v2)
+
+> [!NOTE]
+> v2 is under development and has no release yet. Its API may still change before v2.0.0. The `idp` package is experimental and may change after that too. The previous version, which is still supported, is on the [`main`](https://github.com/russellhaering/gosaml2/tree/main) branch.
 
 SAML 2.0 library for Go with both **Service Provider** and **Identity Provider** support. Built on a purpose-built strict XML parser and a vendored pure-Go XML digital signatures implementation — no general-purpose XML library is used to parse attacker-reachable input. See [SECURITY.md](SECURITY.md) for the parser's accepted profile and the vulnerability classes it eliminates.
 
@@ -22,7 +22,8 @@ SAML 2.0 library for Go with both **Service Provider** and **Identity Provider**
 ## Installation
 
 ```
-go get github.com/russellhaering/gosaml2/v2@v2.0.0-beta.1
+# v2 has no tagged release yet, so install a specific commit from the v2 branch.
+go get github.com/russellhaering/gosaml2/v2@<commit>
 ```
 
 Requires Go 1.23 or later.
