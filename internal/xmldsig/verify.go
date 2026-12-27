@@ -111,6 +111,12 @@ func (v *Verifier) Verify(el *xmltree.Element) (*VerifyResult, error) {
 		return nil, fmt.Errorf("%w: TrustedCerts is empty", ErrMissingSignature)
 	}
 
+	// Most of what an unauthenticated sender can submit has no signature at
+	// all, so find that out before copying the tree.
+	if findChildByTag(el, signatureTag) == nil {
+		return nil, ErrMissingSignature
+	}
+
 	// Work on a copy to avoid mutating the input.
 	el = el.Copy()
 
@@ -300,9 +306,18 @@ func (v *Verifier) findSignature(el *xmltree.Element) (*parsedSignature, error) 
 	}
 
 	for _, child := range el.ChildElements() {
+		// Compare the tag first: resolving a namespace copies the scope if the
+		// child declares anything, and the number of children is not limited.
+		if child.Tag != signatureTag {
+			continue
+		}
+		if err := elCtx.CheckLimit(); err != nil {
+			return nil, err
+		}
+
 		childCtx, err := elCtx.SubContext(child)
 		if err != nil {
-			continue
+			return nil, err
 		}
 
 		currentNS, err := childCtx.LookupPrefix(child.Space)
@@ -310,7 +325,7 @@ func (v *Verifier) findSignature(el *xmltree.Element) (*parsedSignature, error) 
 			continue
 		}
 
-		if currentNS != namespace || child.Tag != signatureTag {
+		if currentNS != namespace {
 			continue
 		}
 
@@ -380,15 +395,20 @@ func (v *Verifier) parseSignatureElement(parentCtx NSContext, sigEl *xmltree.Ele
 	// Find SignedInfo
 	var signedInfoEl *xmltree.Element
 	for _, child := range sigEl.ChildElements() {
+		// As in findSignature, compare the tag before resolving the namespace.
+		// validateShape has checked that there is exactly one SignedInfo.
+		if child.Tag != signedInfoTag {
+			continue
+		}
 		ctx, err := sigCtx.SubContext(child)
 		if err != nil {
-			continue
+			return nil, err
 		}
 		ns, err := ctx.LookupPrefix(child.Space)
 		if err != nil {
 			continue
 		}
-		if ns == namespace && child.Tag == signedInfoTag {
+		if ns == namespace {
 			signedInfoEl = child
 			break
 		}

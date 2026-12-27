@@ -16,6 +16,16 @@ const (
 	XMLNSNamespace = "http://www.w3.org/2000/xmlns/"
 )
 
+// maxInScopeNamespaces bounds the number of distinct namespace prefixes that may
+// be in scope at once. A scope is copied by every element that declares a
+// namespace, so without a bound a deep chain of declarations followed by many
+// such elements costs declarations*elements. Real SAML messages use about ten.
+const maxInScopeNamespaces = 256
+
+// maxInScopeNamespaceSize bounds the combined length in bytes of the prefixes
+// and namespaces in scope, which canonicalization can repeat on every element.
+const maxInScopeNamespaceSize = 16 * 1024
+
 func NewDefaultNSContext() NSContext {
 	defaultLimit := 1000
 	return NSContext{
@@ -35,6 +45,7 @@ var (
 	ErrInvalidDefaultNamespace = errors.New("invalid default namespace declaration")
 	ErrTraversalHalted         = errors.New("traversal halted")
 	ErrTraversalLimit          = errors.New("traversal limit reached")
+	ErrNamespaceLimit          = errors.New("namespace declaration limit exceeded")
 	ErrElementNotFound         = errors.New("element not found")
 )
 
@@ -143,6 +154,17 @@ func (ctx NSContext) SubContext(el *xmltree.Element) (NSContext, error) {
 
 			newCtx.declare(defaultPrefix, attr.Value)
 		}
+	}
+
+	if len(newCtx.prefixes) > maxInScopeNamespaces {
+		return ctx, ErrNamespaceLimit
+	}
+	size := 0
+	for prefix, uri := range newCtx.prefixes {
+		size += len(prefix) + len(uri)
+	}
+	if size > maxInScopeNamespaceSize {
+		return ctx, ErrNamespaceLimit
 	}
 
 	return newCtx, nil
