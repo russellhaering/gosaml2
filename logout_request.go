@@ -29,6 +29,8 @@ type LogoutRequest struct {
 
 	IssueInstant time.Time `xml:"IssueInstant,attr"`
 
+	NotOnOrAfter string `xml:"NotOnOrAfter,attr,omitempty"`
+
 	Destination string        `xml:"Destination,attr"`
 	Issuer      *types.Issuer `xml:"Issuer"`
 
