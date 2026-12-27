@@ -93,8 +93,11 @@ type SAMLServiceProvider struct {
 	spSigningKeyStoreOverride *KeyStore // When set via SetSPSigningKeyStore, this field is used instead of SPSigningKeyStore
 
 	// MaximumDecompressedBodySize is the maximum size to which a compressed
-	// SAML document will be decompressed. If a compresed document is exceeds
-	// this size during decompression an error will be returned.
+	// SAML document will be decompressed. If a compressed document exceeds
+	// this size during decompression an error will be returned. If 0, a default
+	// of 5MB is used. The limit is shared between a Response and any assertions
+	// that are decrypted from it. It does not apply to documents which are not
+	// compressed: limit the size of request bodies to bound those.
 	MaximumDecompressedBodySize int64
 
 	// MaximumXMLTokens bounds the number of XML tokens allowed in a decoded
