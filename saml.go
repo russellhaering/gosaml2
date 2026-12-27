@@ -104,7 +104,8 @@ type SAMLServiceProvider struct {
 	// document. If 0, a default of 50000 is used. IdPs that emit very large
 	// attribute lists (e.g. group memberships with thousands of values) may
 	// need to raise this. The limit is shared between a Response and any
-	// assertions that are decrypted from it.
+	// assertions that are decrypted from it. The total number of attributes
+	// allowed is proportional to it.
 	MaximumXMLTokens int64
 
 	// AllowCBCInUnsignedResponses permits assertions encrypted using a CBC mode

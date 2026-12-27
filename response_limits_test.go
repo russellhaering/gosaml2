@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/beevik/etree"
 	"github.com/russellhaering/gosaml2/types"
 	dsig "github.com/russellhaering/goxmldsig"
 	"github.com/stretchr/testify/require"
@@ -230,4 +231,85 @@ func TestAttributeLimit(t *testing.T) {
 	// This would take minutes if it were round-trip validated
 	_, _, err = parseResponse([]byte(element(200000)), 0, 0)
 	require.ErrorContains(t, err, "too many attributes")
+
+	// The cost is quadratic for each element, so many elements which are each
+	// within the limit are bounded as well.
+	_, _, err = parseResponse([]byte(`<a>`+strings.Repeat(element(200), 20)+`</a>`), 0, 0)
+	require.NoError(t, err)
+
+	_, _, err = parseResponse([]byte(`<a>`+strings.Repeat(element(200), 30)+`</a>`), 0, 0)
+	require.ErrorContains(t, err, "too many attributes")
+
+	// As large a document as the default limits allow, with more attributes on
+	// each element than a SAML document has.
+	_, _, err = parseResponse([]byte(`<a>`+strings.Repeat(`<b c="" d="" e="" f="" g="" h="" i=""/>`, 16000)+`</a>`), 0, 0)
+	require.NoError(t, err)
+
+	// The allowance grows with MaximumXMLTokens
+	_, _, err = parseResponse([]byte(`<a>`+strings.Repeat(element(200), 30)+`</a>`), 0, 100000)
+	require.NoError(t, err)
+}
+
+// A CBC encrypted assertion may only be decrypted once the Response containing
+// it has been authenticated. Removing the signature from a Response must not
+// get its assertion decrypted.
+func TestCBCRequiresSignedResponse(t *testing.T) {
+	f := newEncryptionFixture(t)
+	idp := dsig.RandomKeyStoreForTest()
+	_, der, err := idp.GetKeyPair()
+	require.NoError(t, err)
+	cert, err := x509.ParseCertificate(der)
+	require.NoError(t, err)
+	f.sp.IDPCertificateStore = &dsig.MemoryX509CertificateStore{Roots: []*x509.Certificate{cert}}
+
+	plaintext := append([]byte("<a/>"), bytes.Repeat([]byte{12}, 12)...)
+	response := `<samlp:Response xmlns:samlp="` + SAMLProtocolNamespace + `" xmlns:saml="` + SAMLAssertionNamespace + `"` +
+		` xmlns:xenc="http://www.w3.org/2001/04/xmlenc#" xmlns:ds="http://www.w3.org/2000/09/xmldsig#" ID="r" Version="2.0">` +
+		encryptedAssertionXML(types.MethodRSAOAEP, f.wrapped, types.MethodAES128CBC, f.cbc(t, plaintext)) + `</samlp:Response>`
+
+	doc := etree.NewDocument()
+	require.NoError(t, doc.ReadFromString(response))
+	signed, err := dsig.NewDefaultSigningContext(idp).SignEnveloped(doc.Root())
+	require.NoError(t, err)
+
+	serialize := func(el *etree.Element) string {
+		out := etree.NewDocument()
+		out.SetRoot(el.Copy())
+		str, err := out.WriteToString()
+		require.NoError(t, err)
+		return str
+	}
+	signedXML := serialize(signed)
+
+	// validate applies a change to the signed Response before validating it.
+	validate := func(xml string, change func(root *etree.Element)) error {
+		changed := etree.NewDocument()
+		require.NoError(t, changed.ReadFromString(xml))
+		change(changed.Root())
+		_, err := f.sp.ValidateEncodedResponse(base64.StdEncoding.EncodeToString([]byte(serialize(changed.Root()))))
+		return err
+	}
+
+	// Signed: the assertion is decrypted, and turns out not to be an Assertion.
+	err = validate(signedXML, func(*etree.Element) {})
+	require.ErrorIs(t, err, ErrMissingAssertion)
+
+	// Signature removed
+	err = validate(signedXML, func(root *etree.Element) {
+		signature := root.FindElement("./Signature")
+		require.NotNil(t, signature)
+		require.NotNil(t, root.RemoveChild(signature))
+		require.Len(t, root.ChildElements(), 1)
+	})
+	require.ErrorContains(t, err, "refusing to decrypt")
+
+	// Signature invalidated
+	err = validate(signedXML, func(root *etree.Element) { root.CreateAttr("Destination", "https://example.com") })
+	require.EqualError(t, err, "Signature could not be verified")
+
+	// Signed by a key which isn't trusted
+	other, err := dsig.NewDefaultSigningContext(dsig.RandomKeyStoreForTest()).SignEnveloped(doc.Root())
+	require.NoError(t, err)
+	err = validate(serialize(other), func(*etree.Element) {})
+	require.EqualError(t, err, "Could not verify certificate against trusted certs")
 }

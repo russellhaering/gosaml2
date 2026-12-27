@@ -40,6 +40,12 @@ const (
 	// namespace declarations, on a single element. The cost of round-trip
 	// validation is quadratic in this number.
 	maxAttributesPerElement = 256
+
+	// attributeCostPerToken determines how much of that quadratic cost a
+	// request may incur in total: this many attribute comparisons for each XML
+	// token it is allowed. That is enough for every element of the largest
+	// permitted document to have 7 attributes, and SAML elements have fewer.
+	attributeCostPerToken = 20
 )
 
 func (sp *SAMLServiceProvider) validationContext() *dsig.ValidationContext {
@@ -522,8 +528,9 @@ func maybeDeflate(data []byte, maxSize int64, decoder func([]byte) error) error 
 // parseLimits tracks the resources that remain available for parsing the
 // documents that make up a single request.
 type parseLimits struct {
-	size   int64 // decompressed bytes
-	tokens int64
+	size          int64 // decompressed bytes
+	tokens        int64
+	attributeCost int64 // sum over all elements of the square of the number of attributes
 }
 
 func newParseLimits(maxSize, maxTokens int64) *parseLimits {
@@ -533,7 +540,7 @@ func newParseLimits(maxSize, maxTokens int64) *parseLimits {
 	if maxTokens == 0 {
 		maxTokens = defaultMaxXMLTokens
 	}
-	return &parseLimits{size: maxSize, tokens: maxTokens}
+	return &parseLimits{size: maxSize, tokens: maxTokens, attributeCost: attributeCostPerToken * maxTokens}
 }
 
 // xmlTokenBound returns an upper bound on the number of XML tokens in a document.
@@ -541,12 +548,21 @@ func xmlTokenBound(xml []byte) int64 {
 	return 3*int64(bytes.Count(xml, []byte("<"))) + 1
 }
 
-func checkAttributeCount(el *etree.Element) error {
-	if len(el.Attr) > maxAttributesPerElement {
-		return fmt.Errorf("element has too many attributes: %d exceeds maximum of %d", len(el.Attr), maxAttributesPerElement)
+// checkAttributeCount bounds the cost of round-trip validating el and its
+// descendants, which is quadratic in the number of attributes on each element.
+func checkAttributeCount(el *etree.Element, limits *parseLimits) error {
+	n := int64(len(el.Attr))
+	if n > maxAttributesPerElement {
+		return fmt.Errorf("element has too many attributes: %d exceeds maximum of %d", n, maxAttributesPerElement)
 	}
+
+	limits.attributeCost -= n * n
+	if limits.attributeCost < 0 {
+		return fmt.Errorf("document has too many attributes: raise MaximumXMLTokens to allow more")
+	}
+
 	for _, child := range el.ChildElements() {
-		if err := checkAttributeCount(child); err != nil {
+		if err := checkAttributeCount(child, limits); err != nil {
 			return err
 		}
 	}
@@ -593,7 +609,7 @@ func parseLimited(xml []byte, limits *parseLimits) (*etree.Document, *etree.Elem
 
 	// This must cover the whole document, not only the root element, because
 	// all of it is round-trip validated.
-	if err := checkAttributeCount(&doc.Element); err != nil {
+	if err := checkAttributeCount(&doc.Element, limits); err != nil {
 		return nil, nil, err
 	}
 
