@@ -147,7 +147,7 @@ if err := s.RequestTracker.StoreRequest(ctx, doc.ID); err != nil {
 url, err := s.BuildAuthURLRedirect(relayState, doc)
 ```
 
-For single-instance deployments, use `sp.NewMemoryRequestTracker`. For multi-instance deployments, implement the `RequestTracker` interface against your session store (Redis, database, etc.).
+The in-memory tracker remembers up to 100,000 requests (`MaxEntries`) and then forgets the oldest, so a flood of logins can't exhaust memory. For single-instance deployments, use `sp.NewMemoryRequestTracker`. For multi-instance deployments, implement the `RequestTracker` interface against your session store (Redis, database, etc.).
 
 ## Security Defaults That Changed
 

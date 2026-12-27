@@ -267,7 +267,7 @@ func TestMemoryAssertionReplayCacheExpiry(t *testing.T) {
 	// assertion's own Conditions are what reject it thereafter.
 	now = now.Add(2 * time.Minute)
 	require.NoError(t, cache.ConsumeAssertion(ctx, "_a", now.Add(time.Minute)))
-	require.Equal(t, 1, len(cache.entries))
+	require.Equal(t, 1, cache.ids.len())
 }
 
 // TestMemoryAssertionReplayCacheConcurrent exercises the lock under parallel use.

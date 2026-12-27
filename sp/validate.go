@@ -665,10 +665,37 @@ func (sp *ServiceProvider) consumeAssertions(ctx context.Context, response *type
 			}
 		}
 
+		// The assertion is also unusable once every bearer confirmation has
+		// expired, which is often much sooner.
+		if confirmedUntil := latestBearerExpiry(assertion.Subject).Add(skew); confirmedUntil.Before(expiresAt) {
+			expiresAt = confirmedUntil
+		}
+
 		if err := sp.AssertionReplayCache.ConsumeAssertion(ctx, assertion.ID, expiresAt); err != nil {
 			return err
 		}
 	}
 
 	return nil
+}
+
+// latestBearerExpiry returns the latest NotOnOrAfter of the subject's bearer
+// confirmations. Any one of them is enough to confirm the subject, so replay is
+// possible until the last one expires.
+func latestBearerExpiry(subject *types.Subject) time.Time {
+	var latest time.Time
+	if subject == nil {
+		return latest
+	}
+	for i := range subject.SubjectConfirmations {
+		sc := &subject.SubjectConfirmations[i]
+		if sc.Method != SubjMethodBearer || sc.SubjectConfirmationData == nil {
+			continue
+		}
+		t, err := time.Parse(time.RFC3339, sc.SubjectConfirmationData.NotOnOrAfter)
+		if err == nil && t.After(latest) {
+			latest = t
+		}
+	}
+	return latest
 }

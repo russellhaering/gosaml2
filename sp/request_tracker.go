@@ -32,26 +32,39 @@ type RequestTracker interface {
 	ConsumeRequest(ctx context.Context, id string) error
 }
 
-// MemoryRequestTracker is an in-memory RequestTracker that uses lazy expiry
-// to sweep stale entries. It requires no goroutines or Close().
+const (
+	defaultRequestExpiry      = 10 * time.Minute
+	defaultMaxTrackedRequests = 100_000
+)
+
+// MemoryRequestTracker is an in-memory RequestTracker. It removes expired
+// entries as it is used, so it requires no goroutines or Close(). The zero
+// value is ready to use, with a 10 minute expiry.
+//
+// It is only correct for a single process. A deployment running several SP
+// instances needs a shared implementation, or a response that reaches another
+// instance is rejected.
 type MemoryRequestTracker struct {
-	mu      sync.Mutex
-	expiry  time.Duration
-	entries map[string]time.Time
+	mu     sync.Mutex
+	expiry time.Duration
+	ids    expiringSet
 
 	// Clock returns the current time, used for entry timestamps and expiry.
 	// Defaults to time.Now. Set it to align the tracker with a fixed clock in
 	// tests, or with the ServiceProvider's Clock.
 	Clock func() time.Time
+
+	// MaxEntries limits how many requests are remembered, because anyone can
+	// start a login. It defaults to 100,000. When it is reached the oldest
+	// request is forgotten, and a response to it is rejected.
+	MaxEntries int
 }
 
 // NewMemoryRequestTracker creates a MemoryRequestTracker with the given expiry
-// duration. Entries older than expiry are lazily removed on subsequent calls.
+// duration. Entries older than expiry are removed on subsequent calls. If expiry
+// is zero, it is 10 minutes.
 func NewMemoryRequestTracker(expiry time.Duration) *MemoryRequestTracker {
-	return &MemoryRequestTracker{
-		expiry:  expiry,
-		entries: make(map[string]time.Time),
-	}
+	return &MemoryRequestTracker{expiry: expiry}
 }
 
 // now returns the current time using the configured clock, or time.Now.
@@ -62,21 +75,26 @@ func (m *MemoryRequestTracker) now() time.Time {
 	return time.Now()
 }
 
-func (m *MemoryRequestTracker) sweep() {
-	cutoff := m.now().Add(-m.expiry)
-	for id, ts := range m.entries {
-		if ts.Before(cutoff) {
-			delete(m.entries, id)
-		}
-	}
-}
-
 // StoreRequest persists a request ID so it can be verified later.
 func (m *MemoryRequestTracker) StoreRequest(_ context.Context, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.sweep()
-	m.entries[id] = m.now()
+
+	expiry := m.expiry
+	if expiry == 0 {
+		expiry = defaultRequestExpiry
+	}
+	limit := m.MaxEntries
+	if limit <= 0 {
+		limit = defaultMaxTrackedRequests
+	}
+
+	now := m.now()
+	m.ids.expire(now)
+	m.ids.add(id, now.Add(expiry))
+	for m.ids.len() > limit {
+		m.ids.removeOldest()
+	}
 	return nil
 }
 
@@ -85,10 +103,9 @@ func (m *MemoryRequestTracker) StoreRequest(_ context.Context, id string) error 
 func (m *MemoryRequestTracker) ConsumeRequest(_ context.Context, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.sweep()
-	if _, ok := m.entries[id]; !ok {
+	m.ids.expire(m.now())
+	if !m.ids.remove(id) {
 		return &saml2.ValidationError{Reason: saml2.ErrReplay}
 	}
-	delete(m.entries, id)
 	return nil
 }

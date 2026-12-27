@@ -40,15 +40,20 @@ type AssertionReplayCache interface {
 	ConsumeAssertion(ctx context.Context, id string, expiresAt time.Time) error
 }
 
-// MemoryAssertionReplayCache is an in-process AssertionReplayCache that sweeps
-// expired entries lazily. It requires no goroutines or Close().
+// MemoryAssertionReplayCache is an in-process AssertionReplayCache. It removes
+// expired entries as it is used, so it requires no goroutines or Close(). The
+// zero value is ready to use.
+//
+// Its size is not limited, because forgetting an assertion early would allow it
+// to be replayed. Only validated assertions are recorded, so only the identity
+// provider can add entries.
 //
 // It is only correct for a single process: a deployment running several SP
 // instances needs a shared implementation, or an attacker can replay an
 // assertion against a different instance.
 type MemoryAssertionReplayCache struct {
-	mu      sync.Mutex
-	entries map[string]time.Time
+	mu  sync.Mutex
+	ids expiringSet
 
 	// Clock returns the current time, used for expiry. Defaults to time.Now.
 	// Set it to align the cache with the ServiceProvider's Clock.
@@ -57,7 +62,7 @@ type MemoryAssertionReplayCache struct {
 
 // NewMemoryAssertionReplayCache creates an empty in-process replay cache.
 func NewMemoryAssertionReplayCache() *MemoryAssertionReplayCache {
-	return &MemoryAssertionReplayCache{entries: make(map[string]time.Time)}
+	return &MemoryAssertionReplayCache{}
 }
 
 func (m *MemoryAssertionReplayCache) now() time.Time {
@@ -67,30 +72,19 @@ func (m *MemoryAssertionReplayCache) now() time.Time {
 	return time.Now()
 }
 
-// sweep drops entries whose assertions can no longer be valid.
-func (m *MemoryAssertionReplayCache) sweep(now time.Time) {
-	for id, expiresAt := range m.entries {
-		if now.After(expiresAt) {
-			delete(m.entries, id)
-		}
-	}
-}
-
 // ConsumeAssertion records id as used, rejecting a repeat presentation.
 func (m *MemoryAssertionReplayCache) ConsumeAssertion(_ context.Context, id string, expiresAt time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	now := m.now()
-	m.sweep(now)
-
-	if _, seen := m.entries[id]; seen {
+	m.ids.expire(m.now())
+	if m.ids.contains(id) {
 		return &saml2.ValidationError{
 			Reason: saml2.ErrReplay,
 			Detail: "assertion has already been used",
 		}
 	}
 
-	m.entries[id] = expiresAt
+	m.ids.add(id, expiresAt)
 	return nil
 }
