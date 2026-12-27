@@ -126,7 +126,13 @@ type AuthnContextClassRef struct {
 type NameID struct {
 	XMLName xml.Name `xml:"urn:oasis:names:tc:SAML:2.0:assertion NameID"`
 	Format  string   `xml:"Format,attr,omitempty"`
-	Value   string   `xml:",chardata"`
+
+	// NameQualifier and SPNameQualifier are part of the identifier: two NameIDs
+	// with the same Value but different qualifiers name different principals.
+	NameQualifier   string `xml:"NameQualifier,attr,omitempty"`
+	SPNameQualifier string `xml:"SPNameQualifier,attr,omitempty"`
+
+	Value string `xml:",chardata"`
 }
 
 // SubjectConfirmation represents a saml:SubjectConfirmation element.
@@ -199,6 +205,10 @@ type AttributeValue struct {
 	XMLName xml.Name `xml:"urn:oasis:names:tc:SAML:2.0:assertion AttributeValue"`
 	Type    string   `xml:"xsi:type,attr"`
 	Value   string   `xml:",chardata"`
+
+	// NameID is set when the attribute value is a NameID element rather than
+	// text, as with eduPersonTargetedID.
+	NameID *NameID `xml:"NameID"`
 }
 
 // AuthnStatement represents a saml:AuthnStatement element.

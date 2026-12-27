@@ -16,18 +16,18 @@ package types
 
 import (
 	"bytes"
+	"crypto"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha1"
-	"crypto/sha256"
-	"crypto/sha512"
+	_ "crypto/sha256" // register the OAEP hashes
+	_ "crypto/sha512"
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
-	"hash"
 	"strings"
 )
 
@@ -49,6 +49,15 @@ type EncryptionMethod struct {
 	//DigestMethod in extensions element is used.
 	//See http://docs.oasis-open.org/security/saml/Post2.0/sstc-saml-metadata-algsupport.html.
 	DigestMethod *DigestMethod `xml:",omitempty"`
+
+	// MGF names the mask generation function used with MethodRSAOAEP2. If it is
+	// absent, XML Encryption 1.1 specifies MGF1 with SHA-1.
+	MGF *MGF `xml:"http://www.w3.org/2009/xmlenc11# MGF,omitempty"`
+}
+
+// MGF identifies an RSA-OAEP mask generation function.
+type MGF struct {
+	Algorithm string `xml:",attr,omitempty"`
 }
 
 // DigestMethod is a digest type specification
@@ -76,9 +85,67 @@ const (
 // Well-known hash methods
 const (
 	MethodSHA1   = "http://www.w3.org/2000/09/xmldsig#sha1"
-	MethodSHA256 = "http://www.w3.org/2000/09/xmldsig#sha256"
-	MethodSHA512 = "http://www.w3.org/2000/09/xmldsig#sha512"
+	MethodSHA256 = "http://www.w3.org/2001/04/xmlenc#sha256"
+	MethodSHA384 = "http://www.w3.org/2001/04/xmldsig-more#sha384"
+	MethodSHA512 = "http://www.w3.org/2001/04/xmlenc#sha512"
 )
+
+// Mask generation functions for MethodRSAOAEP2.
+const (
+	MethodMGF1SHA1   = "http://www.w3.org/2009/xmlenc11#mgf1sha1"
+	MethodMGF1SHA256 = "http://www.w3.org/2009/xmlenc11#mgf1sha256"
+	MethodMGF1SHA384 = "http://www.w3.org/2009/xmlenc11#mgf1sha384"
+	MethodMGF1SHA512 = "http://www.w3.org/2009/xmlenc11#mgf1sha512"
+)
+
+// No specification defines these identifiers, but gosaml2 v0 emitted and
+// expected them, so they are still accepted when decrypting.
+const (
+	legacyMethodSHA256 = "http://www.w3.org/2000/09/xmldsig#sha256"
+	legacyMethodSHA512 = "http://www.w3.org/2000/09/xmldsig#sha512"
+)
+
+// oaepHashes returns the digest and the candidate mask generation hashes, in
+// the order to try them, for an RSA-OAEP EncryptionMethod.
+func (em *EncryptionMethod) oaepHashes() (crypto.Hash, []crypto.Hash, error) {
+	digest := crypto.SHA1
+	if em.DigestMethod != nil {
+		switch em.DigestMethod.Algorithm {
+		case "", MethodSHA1:
+		case MethodSHA256, legacyMethodSHA256:
+			digest = crypto.SHA256
+		case MethodSHA384:
+			digest = crypto.SHA384
+		case MethodSHA512, legacyMethodSHA512:
+			digest = crypto.SHA512
+		default:
+			return 0, nil, fmt.Errorf("unsupported digest algorithm: %v", em.DigestMethod.Algorithm)
+		}
+	}
+
+	if em.Algorithm == MethodRSAOAEP2 && em.MGF != nil {
+		switch em.MGF.Algorithm {
+		case MethodMGF1SHA1:
+			return digest, []crypto.Hash{crypto.SHA1}, nil
+		case MethodMGF1SHA256:
+			return digest, []crypto.Hash{crypto.SHA256}, nil
+		case MethodMGF1SHA384:
+			return digest, []crypto.Hash{crypto.SHA384}, nil
+		case MethodMGF1SHA512:
+			return digest, []crypto.Hash{crypto.SHA512}, nil
+		default:
+			return 0, nil, fmt.Errorf("unsupported mask generation function: %v", em.MGF.Algorithm)
+		}
+	}
+
+	// Without an MGF element the specification calls for MGF1 with SHA-1
+	// whatever the digest is. Some implementations, including gosaml2 v0, use
+	// the digest for both, so fall back to that.
+	if digest == crypto.SHA1 {
+		return digest, []crypto.Hash{crypto.SHA1}, nil
+	}
+	return digest, []crypto.Hash{crypto.SHA1, digest}, nil
+}
 
 // SHA-1 is commonly used for certificate fingerprints (openssl -fingerprint and ADFS thumbprint).
 // SHA-1 is sufficient for our purposes here (error message).
@@ -126,31 +193,22 @@ func (ek *EncryptedKey) DecryptSymmetricKey(cert *tls.Certificate) (cipher.Block
 
 	switch pk := cert.PrivateKey.(type) {
 	case *rsa.PrivateKey:
-		var h hash.Hash
-
-		if ek.EncryptionMethod.DigestMethod == nil {
-			//if digest method is not present lets set default method to SHA1.
-			//Digest method is used by methods like RSA-OAEP.
-			h = sha1.New()
-		} else {
-			switch ek.EncryptionMethod.DigestMethod.Algorithm {
-			case "", MethodSHA1:
-				h = sha1.New() // default
-			case MethodSHA256:
-				h = sha256.New()
-			case MethodSHA512:
-				h = sha512.New()
-			default:
-				return nil, fmt.Errorf("unsupported digest algorithm: %v",
-					ek.EncryptionMethod.DigestMethod.Algorithm)
-			}
-		}
-
 		switch ek.EncryptionMethod.Algorithm {
 		case "":
 			return nil, fmt.Errorf("missing encryption algorithm")
 		case MethodRSAOAEP, MethodRSAOAEP2:
-			pt, err := rsa.DecryptOAEP(h, rand.Reader, pk, cipherText, nil)
+			digest, mgfs, err := ek.EncryptionMethod.oaepHashes()
+			if err != nil {
+				return nil, err
+			}
+
+			var pt []byte
+			for _, mgf := range mgfs {
+				pt, err = pk.Decrypt(rand.Reader, cipherText, &rsa.OAEPOptions{Hash: digest, MGFHash: mgf})
+				if err == nil {
+					break
+				}
+			}
 			if err != nil {
 				return nil, fmt.Errorf("rsa internal error: %v", err)
 			}

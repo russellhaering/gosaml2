@@ -243,8 +243,11 @@ func assertionFromElementNoNSCheck(el *xmltree.Element) (*Assertion, error) {
 		}
 	}
 	for _, child := range el.SelectElements("AttributeStatement") {
-		assertion.AttributeStatements = append(assertion.AttributeStatements,
-			*attributeStatementFromElement(child))
+		stmt, err := attributeStatementFromElement(child)
+		if err != nil {
+			return nil, err
+		}
+		assertion.AttributeStatements = append(assertion.AttributeStatements, *stmt)
 	}
 	if authnEl, err := singleChild(el, "AuthnStatement"); err != nil {
 		return nil, err
@@ -289,6 +292,16 @@ func issuerFromElement(el *xmltree.Element) *Issuer {
 	}
 }
 
+func nameIDFromElement(el *xmltree.Element) *NameID {
+	return &NameID{
+		XMLName:         xmlName(AssertionNamespace, "NameID"),
+		Format:          el.SelectAttrValue("Format", ""),
+		NameQualifier:   el.SelectAttrValue("NameQualifier", ""),
+		SPNameQualifier: el.SelectAttrValue("SPNameQualifier", ""),
+		Value:           el.Text(),
+	}
+}
+
 func subjectFromElement(el *xmltree.Element) (*Subject, error) {
 	subject := &Subject{XMLName: xmlName(AssertionNamespace, "Subject")}
 	nameID, err := singleChild(el, "NameID")
@@ -296,11 +309,7 @@ func subjectFromElement(el *xmltree.Element) (*Subject, error) {
 		return nil, err
 	}
 	if nameID != nil {
-		subject.NameID = &NameID{
-			XMLName: xmlName(AssertionNamespace, "NameID"),
-			Format:  nameID.SelectAttrValue("Format", ""),
-			Value:   nameID.Text(),
-		}
+		subject.NameID = nameIDFromElement(nameID)
 	}
 	// SubjectConfirmation is repeatable per the SAML schema (e.g. bearer and
 	// holder-of-key together); model all of them. SubjectConfirmationData,
@@ -371,7 +380,7 @@ func conditionsFromElement(el *xmltree.Element) (*Conditions, error) {
 	return conditions, nil
 }
 
-func attributeStatementFromElement(el *xmltree.Element) *AttributeStatement {
+func attributeStatementFromElement(el *xmltree.Element) (*AttributeStatement, error) {
 	stmt := &AttributeStatement{XMLName: xmlName(AssertionNamespace, "AttributeStatement")}
 	for _, attrEl := range el.SelectElements("Attribute") {
 		attr := Attribute{
@@ -381,15 +390,23 @@ func attributeStatementFromElement(el *xmltree.Element) *AttributeStatement {
 			NameFormat:   attrEl.SelectAttrValue("NameFormat", ""),
 		}
 		for _, valEl := range attrEl.SelectElements("AttributeValue") {
-			attr.Values = append(attr.Values, AttributeValue{
+			val := AttributeValue{
 				XMLName: xmlName(AssertionNamespace, "AttributeValue"),
 				Type:    valEl.SelectAttrValue("xsi:type", ""),
 				Value:   valEl.Text(),
-			})
+			}
+			nameID, err := singleChild(valEl, "NameID")
+			if err != nil {
+				return nil, err
+			}
+			if nameID != nil {
+				val.NameID = nameIDFromElement(nameID)
+			}
+			attr.Values = append(attr.Values, val)
 		}
 		stmt.Attributes = append(stmt.Attributes, attr)
 	}
-	return stmt
+	return stmt, nil
 }
 
 func authnStatementFromElement(el *xmltree.Element) (*AuthnStatement, error) {
@@ -501,6 +518,9 @@ func encryptionMethodFromElement(el *xmltree.Element) *EncryptionMethod {
 	}
 	if dm := el.SelectLastElement("DigestMethod"); dm != nil {
 		em.DigestMethod = &DigestMethod{Algorithm: dm.SelectAttrValue("Algorithm", "")}
+	}
+	if mgf := el.SelectLastElement("MGF"); mgf != nil {
+		em.MGF = &MGF{Algorithm: mgf.SelectAttrValue("Algorithm", "")}
 	}
 	return em
 }

@@ -65,7 +65,7 @@ func (sp *ServiceProvider) validateAssertionConditions(assertion *types.Assertio
 		return &saml2.ValidationError{Reason: saml2.ErrMalformed, Detail: fmt.Sprintf("cannot parse NotOnOrAfter %q as time", conditions.NotOnOrAfter)}
 	}
 
-	if now.Add(-skew).After(notOnOrAfter) {
+	if !now.Add(-skew).Before(notOnOrAfter) {
 		return &saml2.ValidationError{
 			Reason: saml2.ErrExpired,
 			Detail: fmt.Sprintf("Conditions.NotOnOrAfter %s, now %s", conditions.NotOnOrAfter, now.Format(time.RFC3339)),
@@ -307,7 +307,7 @@ func (sp *ServiceProvider) validateBearerConfirmation(sc *types.SubjectConfirmat
 		}
 	}
 
-	if now.Add(-skew).After(notOnOrAfter) {
+	if !now.Add(-skew).Before(notOnOrAfter) {
 		return &saml2.ValidationError{
 			Reason: saml2.ErrExpired,
 			Detail: fmt.Sprintf("NotOnOrAfter %s, now %s", scd.NotOnOrAfter, now.Format(time.RFC3339)),
@@ -496,7 +496,7 @@ func (sp *ServiceProvider) ValidateDecodedLogoutRequest(request *saml2.LogoutReq
 		}
 		skew := sp.clockSkew()
 		now := sp.now()
-		if now.Add(-skew).After(notOnOrAfter) {
+		if !now.Add(-skew).Before(notOnOrAfter) {
 			return &saml2.ValidationError{
 				Reason: saml2.ErrExpired,
 				Detail: fmt.Sprintf("LogoutRequest.NotOnOrAfter %s, now %s", request.NotOnOrAfter, now.Format(time.RFC3339)),

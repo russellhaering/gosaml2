@@ -187,6 +187,13 @@ func buildEncryptedDataElement(algorithm string, ciphertext, encryptedKey []byte
 	digestMethodEl.CreateAttr("xmlns:ds", saml2.XMLDSigNamespace)
 	digestMethodEl.CreateAttr("Algorithm", types.MethodSHA256)
 
+	// rsa.EncryptOAEP uses the digest for the mask generation function too.
+	// That has to be declared: a recipient otherwise assumes MGF1 with SHA-1
+	// and cannot decrypt the key.
+	mgfEl := keyEncMethodEl.CreateElement("xenc11:MGF")
+	mgfEl.CreateAttr("xmlns:xenc11", "http://www.w3.org/2009/xmlenc11#")
+	mgfEl.CreateAttr("Algorithm", types.MethodMGF1SHA256)
+
 	keyCipherEl := encKeyEl.CreateElement("xenc:CipherData")
 	keyCipherEl.CreateElement("xenc:CipherValue").SetText(base64.StdEncoding.EncodeToString(encryptedKey))
 

@@ -91,15 +91,14 @@ func setupSPWithTracker(t *testing.T) *ServiceProvider {
 // Tests 1-10: Time Boundary / Clock Skew
 // ============================================================================
 
-// Test 1a: NotOnOrAfter at exact boundary (now - clockSkew) should still be valid
-// because the check is: now-skew > notOnOrAfter  (strictly after).
-// When notOnOrAfter == now-skew, now-skew is NOT after notOnOrAfter, so valid.
-func TestSecurityConditions_NotOnOrAfterExactBoundaryValid(t *testing.T) {
+// Test 1a: NotOnOrAfter is an exclusive bound, so an assertion is expired when
+// now - clockSkew is exactly equal to it.
+func TestSecurityConditions_NotOnOrAfterExactBoundaryExpired(t *testing.T) {
 	sp := setupSPWithTracker(t)
 	now := sp.now()
 	skew := sp.clockSkew()
 
-	// Conditions.NotOnOrAfter = now - skew  =>  now-skew == notOnOrAfter  => NOT expired
+	// Conditions.NotOnOrAfter = now - skew  =>  now-skew == notOnOrAfter  => expired
 	boundary := now.Add(-skew)
 	responseXML := buildCustomResponse(sp, func(s string) string {
 		// Replace Conditions NotOnOrAfter
@@ -112,7 +111,7 @@ func TestSecurityConditions_NotOnOrAfterExactBoundaryValid(t *testing.T) {
 
 	encoded := signAndEncode(t, responseXML, sp)
 	_, err := sp.RetrieveAssertionInfo(context.Background(), encoded)
-	require.NoError(t, err, "NotOnOrAfter exactly at now-skew boundary should still be valid")
+	require.ErrorIs(t, err, saml2.ErrExpired)
 }
 
 // Test 1b: NotOnOrAfter 1 second before boundary should be expired.
