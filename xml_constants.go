@@ -85,4 +85,6 @@ const (
 	StatusCodeRequester     = "urn:oasis:names:tc:SAML:2.0:status:Requester"
 	StatusCodeResponder     = "urn:oasis:names:tc:SAML:2.0:status:Responder"
 	StatusCodeRequestDenied = "urn:oasis:names:tc:SAML:2.0:status:RequestDenied"
+	StatusCodeAuthnFailed   = "urn:oasis:names:tc:SAML:2.0:status:AuthnFailed"
+	StatusCodeNoPassive     = "urn:oasis:names:tc:SAML:2.0:status:NoPassive"
 )

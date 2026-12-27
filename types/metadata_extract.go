@@ -168,8 +168,9 @@ func endpointFromElement(el *xmltree.Element) Endpoint {
 
 func indexedEndpointFromElement(el *xmltree.Element) IndexedEndpoint {
 	ie := IndexedEndpoint{
-		Binding:  el.SelectAttrValue("Binding", ""),
-		Location: el.SelectAttrValue("Location", ""),
+		Binding:   el.SelectAttrValue("Binding", ""),
+		Location:  el.SelectAttrValue("Location", ""),
+		IsDefault: parseBool(el.SelectAttrValue("isDefault", "")),
 	}
 	if idx := el.SelectAttrValue("index", ""); idx != "" {
 		ie.Index, _ = strconv.Atoi(idx)

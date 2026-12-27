@@ -17,6 +17,8 @@ package idp
 import (
 	"encoding/base64"
 	"fmt"
+	"slices"
+	"time"
 
 	saml2 "github.com/russellhaering/gosaml2/v2"
 	xmltree "github.com/russellhaering/gosaml2/v2/internal/xmltree"
@@ -34,6 +36,11 @@ type AssertionParams struct {
 	InResponseTo         string
 	Recipient            string
 	AudienceRestrictions []string
+
+	// AuthnInstant is when the user authenticated. It defaults to the current
+	// time, so set it when relying on an existing session: service providers
+	// use it to decide whether the authentication is recent enough.
+	AuthnInstant time.Time
 }
 
 // BuildResponseDocument builds a SAML Response XML document for the given SP,
@@ -45,7 +52,28 @@ func (idp *IdentityProvider) BuildResponseDocument(spEntityID string, params *As
 		return nil, "", err
 	}
 
+	if params == nil {
+		return nil, "", fmt.Errorf("assertion parameters are required")
+	}
+
+	if !idp.InsecureAllowUnsigned {
+		if !idp.SignResponses && !idp.SignAssertions {
+			return nil, "", fmt.Errorf("refusing to issue an unsigned assertion: set SignResponses or SignAssertions")
+		}
+		if sp.EncryptAssertions && !idp.SignResponses {
+			return nil, "", fmt.Errorf("refusing to issue an encrypted assertion in an unsigned response: set SignResponses")
+		}
+	}
+
+	// The assertion is a credential, so it must only go to an endpoint
+	// registered for this service provider.
 	acsURL := params.Recipient
+	if acsURL != "" && !slices.Contains(sp.ACSURLs, acsURL) {
+		return nil, "", &saml2.ValidationError{
+			Reason: saml2.ErrBadACSURL,
+			Detail: fmt.Sprintf("recipient %s is not registered for SP %s", acsURL, sp.EntityID),
+		}
+	}
 	if acsURL == "" && len(sp.ACSURLs) > 0 {
 		acsURL = sp.ACSURLs[0]
 	}
@@ -186,7 +214,11 @@ func (idp *IdentityProvider) buildAssertion(sp *SPConfig, params *AssertionParam
 	}
 
 	authnStatementEl := assertionEl.CreateElement("saml:AuthnStatement")
-	authnStatementEl.CreateAttr("AuthnInstant", now.Format(saml2.IssueInstantFormat))
+	authnInstant := now
+	if !params.AuthnInstant.IsZero() {
+		authnInstant = params.AuthnInstant.UTC()
+	}
+	authnStatementEl.CreateAttr("AuthnInstant", authnInstant.Format(saml2.IssueInstantFormat))
 	authnStatementEl.CreateAttr("SessionNotOnOrAfter", now.Add(sessionLifetime).Format(saml2.IssueInstantFormat))
 	sessionIndex := params.SessionIndex
 	if sessionIndex == "" {
@@ -214,6 +246,7 @@ func (idp *IdentityProvider) buildAssertion(sp *SPConfig, params *AssertionParam
 			}
 			for _, val := range attr.Values {
 				valEl := attrEl.CreateElement("saml:AttributeValue")
+				valEl.CreateAttr("xmlns:xs", "http://www.w3.org/2001/XMLSchema")
 				valEl.CreateAttr("xmlns:xsi", "http://www.w3.org/2001/XMLSchema-instance")
 				if val.Type != "" {
 					valEl.CreateAttr("xsi:type", val.Type)

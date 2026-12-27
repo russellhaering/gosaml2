@@ -29,12 +29,29 @@ import (
 
 // IdentityProvider represents a SAML 2.0 Identity Provider.
 type IdentityProvider struct {
-	EntityID               string
-	SSOURL                 string
-	SLOURL                 string
-	SigningKeyStore        *saml2.KeyStore
-	SignResponses          bool
-	SignAssertions         bool
+	EntityID        string
+	SSOURL          string
+	SLOURL          string
+	SigningKeyStore *saml2.KeyStore
+
+	// SignResponses and SignAssertions select what is signed in a Response. At
+	// least one must be set, and SignResponses must be set for a service
+	// provider that receives encrypted assertions, because a recipient cannot
+	// safely decrypt an assertion before authenticating it.
+	SignResponses  bool
+	SignAssertions bool
+
+	// InsecureAllowUnsigned permits responses, assertions and logout messages
+	// to be issued without the signatures described above. Anyone can forge an
+	// unsigned message, so this is only suitable for testing.
+	InsecureAllowUnsigned bool
+
+	// InsecureAllowMissingLogoutDestination accepts a signed LogoutRequest that
+	// carries no Destination. Without one, nothing binds the request to this
+	// identity provider, so a request that a service provider signed for a
+	// different one is accepted here too.
+	InsecureAllowMissingLogoutDestination bool
+
 	SignatureAlgorithm     string
 	SignatureCanonicalizer dsig.Canonicalizer
 	ServiceProviders       map[string]*SPConfig
@@ -82,6 +99,34 @@ type AuthnRequestInfo struct {
 	ACSURL     string
 	SP         *SPConfig
 	RelayState string
+
+	// ForceAuthn is set when the service provider requires the user to
+	// authenticate again rather than rely on an existing session. The
+	// application must honor it.
+	ForceAuthn bool
+
+	// IsPassive is set when the identity provider must not interact with the
+	// user. If that is not possible, respond with StatusCodeNoPassive.
+	IsPassive bool
+
+	// NameIDFormat is the format requested in NameIDPolicy, if any.
+	NameIDFormat string
+}
+
+func newAuthnRequestInfo(req *ReceivedAuthnRequest, sp *SPConfig, acsURL, relayState string) *AuthnRequestInfo {
+	info := &AuthnRequestInfo{
+		ID:         req.ID,
+		Issuer:     req.Issuer,
+		ACSURL:     acsURL,
+		SP:         sp,
+		RelayState: relayState,
+		ForceAuthn: req.ForceAuthn == "true" || req.ForceAuthn == "1",
+		IsPassive:  req.IsPassive == "true" || req.IsPassive == "1",
+	}
+	if req.NameIDPolicy != nil {
+		info.NameIDFormat = req.NameIDPolicy.Format
+	}
+	return info
 }
 
 func (idp *IdentityProvider) now() time.Time {
@@ -217,6 +262,14 @@ func (idp *IdentityProvider) lookupSP(entityID string) (*SPConfig, error) {
 			Detail: fmt.Sprintf("unknown entity ID: %s", entityID),
 		}
 	}
+	// The configured EntityID becomes the audience of issued assertions, so it
+	// has to be the one the service provider was looked up by.
+	if sp == nil || sp.EntityID != entityID {
+		return nil, &saml2.ValidationError{
+			Reason: saml2.ErrUnknownSP,
+			Detail: fmt.Sprintf("configuration for %s is missing or has a different EntityID", entityID),
+		}
+	}
 	return sp, nil
 }
 
@@ -238,8 +291,21 @@ func ConfigureFromSPMetadata(ed *types.EntityDescriptor) (*SPConfig, error) {
 		RequireSignedAuthnRequests: ed.SPSSODescriptor.AuthnRequestsSigned,
 	}
 
+	// Responses are only issued over the HTTP-POST binding, so leave out
+	// endpoints for other bindings. The first URL is used when a request does
+	// not name one, so the endpoint marked as the default goes first.
 	for _, acs := range ed.SPSSODescriptor.AssertionConsumerServices {
-		sp.ACSURLs = append(sp.ACSURLs, acs.Location)
+		if acs.Binding != saml2.BindingHttpPost {
+			continue
+		}
+		if acs.IsDefault {
+			sp.ACSURLs = append([]string{acs.Location}, sp.ACSURLs...)
+		} else {
+			sp.ACSURLs = append(sp.ACSURLs, acs.Location)
+		}
+	}
+	if len(sp.ACSURLs) == 0 {
+		return nil, fmt.Errorf("SPSSODescriptor has no AssertionConsumerService for the HTTP-POST binding")
 	}
 
 	for _, slo := range ed.SPSSODescriptor.SingleLogoutServices {

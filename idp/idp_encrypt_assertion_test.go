@@ -145,7 +145,7 @@ func TestEncryptionRoundtrip_DirectDecryptBytes(t *testing.T) {
 		EntityID:        "https://idp.test/metadata",
 		SSOURL:          "https://idp.test/sso",
 		SigningKeyStore: idpKS,
-		SignResponses:   false,
+		SignResponses:   true,
 		SignAssertions:  false,
 		Clock:           func() time.Time { return testTime },
 		ServiceProviders: map[string]*SPConfig{

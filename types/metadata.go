@@ -42,6 +42,9 @@ type IndexedEndpoint struct {
 	Binding  string `xml:"Binding,attr"`
 	Location string `xml:"Location,attr"`
 	Index    int    `xml:"index,attr"`
+
+	// IsDefault marks the endpoint to use when a request does not name one.
+	IsDefault bool `xml:"isDefault,attr,omitempty"`
 }
 
 // SPSSODescriptor represents a SAML metadata SPSSODescriptor element.

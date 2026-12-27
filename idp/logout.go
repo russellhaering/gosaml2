@@ -79,6 +79,9 @@ func (idp *IdentityProvider) ValidateEncodedLogoutRequestPOST(_ context.Context,
 				Detail: fmt.Sprintf("signed LogoutRequest Issuer %s does not match signing SP %s", req.Issuer, sp.EntityID),
 			}
 		}
+		if err := idp.requireLogoutDestination(req); err != nil {
+			return nil, nil, err
+		}
 	}
 
 	return req, sp, nil
@@ -112,9 +115,28 @@ func (idp *IdentityProvider) ValidateEncodedLogoutRequestRedirect(_ context.Cont
 		if err := idp.verifyRedirectSignature(sp, samlRequest, relayState, sigAlg, signature); err != nil {
 			return nil, nil, err
 		}
+		if err := idp.requireLogoutDestination(req); err != nil {
+			return nil, nil, err
+		}
 	}
 
 	return req, sp, nil
+}
+
+// requireLogoutDestination rejects a signed LogoutRequest that does not name
+// this identity provider's SLO endpoint. A Destination that is present has
+// already been compared with SLOURL. SAML requires it on signed messages so
+// that one signed for a different identity provider cannot be forwarded here
+// to end a session.
+func (idp *IdentityProvider) requireLogoutDestination(req *ReceivedLogoutRequest) error {
+	if req.Destination != "" || idp.InsecureAllowMissingLogoutDestination {
+		return nil
+	}
+	return &saml2.ValidationError{
+		Reason: saml2.ErrBadDestination,
+		Detail: "signed LogoutRequest has no Destination attribute " +
+			"(set InsecureAllowMissingLogoutDestination to accept it)",
+	}
 }
 
 func (idp *IdentityProvider) decodeAndValidateLogoutRequest(raw []byte) (*xmltree.Element, *ReceivedLogoutRequest, *SPConfig, error) {
@@ -229,7 +251,7 @@ func (idp *IdentityProvider) validateLogoutRequestFreshness(req *ReceivedLogoutR
 				Detail: fmt.Sprintf("cannot parse LogoutRequest.NotOnOrAfter %q as time", req.NotOnOrAfter),
 			}
 		}
-		if now.Add(-skew).After(notOnOrAfter) {
+		if !now.Add(-skew).Before(notOnOrAfter) {
 			return &saml2.ValidationError{
 				Reason: saml2.ErrExpired,
 				Detail: fmt.Sprintf("LogoutRequest.NotOnOrAfter %s, now %s",
@@ -249,7 +271,9 @@ func (idp *IdentityProvider) BuildLogoutResponseDocument(spEntityID, statusCode,
 
 	responseEl := idp.buildLogoutResponse(statusCode, inResponseTo, destination)
 
-	if idp.SignResponses {
+	// Logout messages end sessions, so they are signed whatever
+	// SignResponses says.
+	if idp.SignResponses || !idp.InsecureAllowUnsigned {
 		var err error
 		responseEl, err = idp.signElement(responseEl)
 		if err != nil {
@@ -316,7 +340,9 @@ func (idp *IdentityProvider) BuildLogoutRequestDocument(spEntityID, nameID, name
 		logoutRequestEl.CreateElement("samlp:SessionIndex").SetText(sessionIndex)
 	}
 
-	if idp.SignResponses {
+	// Logout messages end sessions, so they are signed whatever
+	// SignResponses says.
+	if idp.SignResponses || !idp.InsecureAllowUnsigned {
 		logoutRequestEl, err = idp.signElement(logoutRequestEl)
 		if err != nil {
 			return nil, fmt.Errorf("error signing logout request: %w", err)

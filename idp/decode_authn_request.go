@@ -84,12 +84,7 @@ func (idp *IdentityProvider) ValidateEncodedAuthnRequestPOST(_ context.Context, 
 		return nil, err
 	}
 
-	return &AuthnRequestInfo{
-		ID:     req.ID,
-		Issuer: req.Issuer,
-		ACSURL: acsURL,
-		SP:     sp,
-	}, nil
+	return newAuthnRequestInfo(req, sp, acsURL, ""), nil
 }
 
 // verifyPOSTSignature verifies the enveloped XML signature on a POST-binding
@@ -181,13 +176,7 @@ func (idp *IdentityProvider) ValidateEncodedAuthnRequestRedirect(_ context.Conte
 		return nil, err
 	}
 
-	return &AuthnRequestInfo{
-		ID:         req.ID,
-		Issuer:     req.Issuer,
-		ACSURL:     acsURL,
-		SP:         sp,
-		RelayState: relayState,
-	}, nil
+	return newAuthnRequestInfo(req, sp, acsURL, relayState), nil
 }
 
 func (idp *IdentityProvider) decodeRedirectRequest(samlRequest string) ([]byte, error) {
