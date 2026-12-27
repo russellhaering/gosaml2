@@ -36,6 +36,7 @@ func (ep ErrParsing) Error() string {
 const (
 	ReasonUnsupported = "Unsupported"
 	ReasonExpired     = "Expired"
+	ReasonNotYetValid = "Not yet valid"
 )
 
 //ErrInvalidValue indicates that the expected value did not match the received
@@ -94,6 +95,12 @@ func (sp *SAMLServiceProvider) VerifyAssertionConditions(assertion *types.Assert
 	// outside the validity window.
 	if !now.Before(notOnOrAfter.Add(sp.ClockSkew)) {
 		warningInfo.InvalidTime = true
+	}
+
+	// An assertion without any AudienceRestriction isn't scoped to this Service
+	// Provider.
+	if sp.AudienceURI != "" && len(conditions.AudienceRestrictions) == 0 {
+		warningInfo.NotInAudience = true
 	}
 
 	for _, audienceRestriction := range conditions.AudienceRestrictions {
@@ -222,6 +229,23 @@ func (sp *SAMLServiceProvider) Validate(response *types.Response) error {
 			}
 		}
 
+		now := sp.Clock.Now()
+		if subjectConfirmationData.NotBefore != "" {
+			notBefore, err := time.Parse(time.RFC3339, subjectConfirmationData.NotBefore)
+			if err != nil {
+				return ErrParsing{Tag: NotBeforeAttr, Value: subjectConfirmationData.NotBefore, Type: "time.RFC3339"}
+			}
+
+			if now.Add(sp.ClockSkew).Before(notBefore) {
+				return ErrInvalidValue{
+					Reason:   ReasonNotYetValid,
+					Key:      NotBeforeAttr,
+					Expected: now.Format(time.RFC3339),
+					Actual:   subjectConfirmationData.NotBefore,
+				}
+			}
+		}
+
 		if subjectConfirmationData.NotOnOrAfter == "" {
 			return ErrMissingElement{Tag: SubjectConfirmationDataTag, Attribute: NotOnOrAfterAttr}
 		}
@@ -231,7 +255,6 @@ func (sp *SAMLServiceProvider) Validate(response *types.Response) error {
 			return ErrParsing{Tag: NotOnOrAfterAttr, Value: subjectConfirmationData.NotOnOrAfter, Type: "time.RFC3339"}
 		}
 
-		now := sp.Clock.Now()
 		if !now.Before(notOnOrAfter.Add(sp.ClockSkew)) {
 			return ErrInvalidValue{
 				Reason:   ReasonExpired,
@@ -304,6 +327,23 @@ func (sp *SAMLServiceProvider) ValidateDecodedLogoutRequest(request *LogoutReque
 			Key:      IssuerTag,
 			Expected: sp.IdentityProviderIssuer,
 			Actual:   request.Issuer.Value,
+		}
+	}
+
+	if request.NotOnOrAfter != "" {
+		notOnOrAfter, err := time.Parse(time.RFC3339, request.NotOnOrAfter)
+		if err != nil {
+			return ErrParsing{Tag: NotOnOrAfterAttr, Value: request.NotOnOrAfter, Type: "time.RFC3339"}
+		}
+
+		now := sp.Clock.Now()
+		if !now.Before(notOnOrAfter.Add(sp.ClockSkew)) {
+			return ErrInvalidValue{
+				Reason:   ReasonExpired,
+				Key:      NotOnOrAfterAttr,
+				Expected: now.Format(time.RFC3339),
+				Actual:   request.NotOnOrAfter,
+			}
 		}
 	}
 

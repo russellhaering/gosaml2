@@ -70,6 +70,21 @@ func (sp *SAMLServiceProvider) RetrieveAssertionInfo(encodedResponse string) (*A
 		return nil, err
 	}
 
+	// All of the assertions are returned to the caller, so the warnings must cover
+	// all of them.
+	for i := range response.Assertions[1:] {
+		other, err := sp.VerifyAssertionConditions(&response.Assertions[i+1])
+		if err != nil {
+			// Neither the validity window nor the audience could be established.
+			warningInfo.InvalidTime = true
+			warningInfo.NotInAudience = true
+			continue
+		}
+		warningInfo.InvalidTime = warningInfo.InvalidTime || other.InvalidTime
+		warningInfo.NotInAudience = warningInfo.NotInAudience || other.NotInAudience
+		warningInfo.OneTimeUse = warningInfo.OneTimeUse || other.OneTimeUse
+	}
+
 	//Get the NameID
 	subject := assertion.Subject
 	if subject == nil {

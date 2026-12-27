@@ -397,11 +397,21 @@ type ProxyRestriction struct {
 	Audience []string
 }
 
+// WarningInfo describes conditions which callers must check before trusting an
+// assertion. When returned by RetrieveAssertionInfo, each of the booleans is set
+// if it applies to any of the assertions in the Response.
 type WarningInfo struct {
-	OneTimeUse       bool
+	OneTimeUse bool
+
+	// ProxyRestriction is that of the first assertion.
 	ProxyRestriction *ProxyRestriction
-	NotInAudience    bool
-	InvalidTime      bool
+
+	// NotInAudience is set if an assertion isn't restricted to an audience that
+	// includes AudienceURI, including if it has no AudienceRestriction at all.
+	NotInAudience bool
+
+	// InvalidTime is set if an assertion is expired or not yet valid.
+	InvalidTime bool
 }
 
 type AssertionInfo struct {
