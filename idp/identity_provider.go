@@ -74,9 +74,18 @@ type IdentityProvider struct {
 
 // SPConfig holds the configuration for a known Service Provider.
 type SPConfig struct {
-	EntityID                   string
-	ACSURLs                    []string
-	SLOURLs                    []string
+	EntityID string
+
+	// ACSURLs are the only URLs that responses are sent to. The first is the
+	// default.
+	ACSURLs []string
+
+	// SLOURLs are where logout requests are sent. Logout responses go to
+	// SLOResponseURLs if it is set, and otherwise here. The first of each is
+	// the default.
+	SLOURLs         []string
+	SLOResponseURLs []string
+
 	SigningCertificates        []*x509.Certificate
 	EncryptionCertificate      *x509.Certificate
 	EncryptAssertions          bool
@@ -310,6 +319,11 @@ func ConfigureFromSPMetadata(ed *types.EntityDescriptor) (*SPConfig, error) {
 
 	for _, slo := range ed.SPSSODescriptor.SingleLogoutServices {
 		sp.SLOURLs = append(sp.SLOURLs, slo.Location)
+		if slo.ResponseLocation != "" {
+			sp.SLOResponseURLs = append(sp.SLOResponseURLs, slo.ResponseLocation)
+		} else {
+			sp.SLOResponseURLs = append(sp.SLOResponseURLs, slo.Location)
+		}
 	}
 
 	for _, kd := range ed.SPSSODescriptor.KeyDescriptors {

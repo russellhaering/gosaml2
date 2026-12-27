@@ -54,6 +54,28 @@ func exportDocument(el *xmltree.Element) (*saml2.Document, error) {
 	return &saml2.Document{ID: el.SelectAttrValue("ID", ""), XML: xml}, nil
 }
 
+// registeredURL returns the URL to send a message to: the requested one, which
+// must be registered for the service provider, or else the first registered one.
+// Signed messages, and assertions above all, must not go anywhere else.
+func registeredURL(sp *SPConfig, registered []string, requested string, reason error) (string, error) {
+	if len(registered) == 0 {
+		return "", &saml2.ValidationError{
+			Reason: reason,
+			Detail: fmt.Sprintf("no URL for this message is registered for SP %s", sp.EntityID),
+		}
+	}
+	if requested == "" {
+		return registered[0], nil
+	}
+	if !slices.Contains(registered, requested) {
+		return "", &saml2.ValidationError{
+			Reason: reason,
+			Detail: fmt.Sprintf("%s is not registered for SP %s", requested, sp.EntityID),
+		}
+	}
+	return requested, nil
+}
+
 // BuildResponseDocument builds a SAML Response XML document for the given SP,
 // including a signed assertion with the provided parameters. It returns the
 // document, the resolved ACS URL, and any error.
@@ -76,23 +98,9 @@ func (idp *IdentityProvider) BuildResponseDocument(spEntityID string, params *As
 		}
 	}
 
-	// The assertion is a credential, so it must only go to an endpoint
-	// registered for this service provider.
-	acsURL := params.Recipient
-	if acsURL != "" && !slices.Contains(sp.ACSURLs, acsURL) {
-		return nil, "", &saml2.ValidationError{
-			Reason: saml2.ErrBadACSURL,
-			Detail: fmt.Sprintf("recipient %s is not registered for SP %s", acsURL, sp.EntityID),
-		}
-	}
-	if acsURL == "" && len(sp.ACSURLs) > 0 {
-		acsURL = sp.ACSURLs[0]
-	}
-	if acsURL == "" {
-		return nil, "", &saml2.ValidationError{
-			Reason: saml2.ErrBadACSURL,
-			Detail: "no ACS URL specified and none configured for SP",
-		}
+	acsURL, err := registeredURL(sp, sp.ACSURLs, params.Recipient, saml2.ErrBadACSURL)
+	if err != nil {
+		return nil, "", err
 	}
 
 	assertionEl := idp.buildAssertion(sp, params, acsURL)
@@ -145,9 +153,15 @@ func (idp *IdentityProvider) BuildResponseBodyPost(spEntityID string, params *As
 
 // BuildErrorResponseDocument builds a SAML Response document with an error
 // status code (e.g. StatusCodeResponder). Use this to communicate authentication
-// failures back to the SP.
+// failures back to the SP. The destination must be one of the SP's ACSURLs, and
+// defaults to the first.
 func (idp *IdentityProvider) BuildErrorResponseDocument(spEntityID, statusCode, inResponseTo, destination string) (*saml2.Document, error) {
-	if _, err := idp.lookupSP(spEntityID); err != nil {
+	sp, err := idp.lookupSP(spEntityID)
+	if err != nil {
+		return nil, err
+	}
+	destination, err = registeredURL(sp, sp.ACSURLs, destination, saml2.ErrBadACSURL)
+	if err != nil {
 		return nil, err
 	}
 
@@ -161,8 +175,9 @@ func (idp *IdentityProvider) BuildErrorResponseDocument(spEntityID, statusCode, 
 	statusCodeEl := statusEl.CreateElement("samlp:StatusCode")
 	statusCodeEl.CreateAttr("Value", statusCode)
 
-	if idp.SignResponses {
-		var err error
+	// There is no assertion to carry a signature, so the response needs one
+	// even if SignResponses is not set.
+	if idp.SignResponses || !idp.InsecureAllowUnsigned {
 		responseEl, err = idp.signElement(responseEl)
 		if err != nil {
 			return nil, fmt.Errorf("error signing error response: %w", err)

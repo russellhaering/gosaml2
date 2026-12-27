@@ -261,10 +261,27 @@ func (idp *IdentityProvider) validateLogoutRequestFreshness(req *ReceivedLogoutR
 	return nil
 }
 
-// BuildLogoutResponseDocument builds a signed LogoutResponse XML document.
+// BuildLogoutResponseDocument builds a signed LogoutResponse XML document. The
+// destination must be one of the URLs registered for the SP's logout responses,
+// and defaults to the first.
 func (idp *IdentityProvider) BuildLogoutResponseDocument(spEntityID, statusCode, inResponseTo, destination string) (*saml2.Document, error) {
-	if _, err := idp.lookupSP(spEntityID); err != nil {
-		return nil, err
+	doc, _, err := idp.logoutResponse(spEntityID, statusCode, inResponseTo, destination)
+	return doc, err
+}
+
+// logoutResponse also returns the URL to send the response to.
+func (idp *IdentityProvider) logoutResponse(spEntityID, statusCode, inResponseTo, destination string) (*saml2.Document, string, error) {
+	sp, err := idp.lookupSP(spEntityID)
+	if err != nil {
+		return nil, "", err
+	}
+	urls := sp.SLOResponseURLs
+	if len(urls) == 0 {
+		urls = sp.SLOURLs
+	}
+	destination, err = registeredURL(sp, urls, destination, saml2.ErrBadDestination)
+	if err != nil {
+		return nil, "", err
 	}
 
 	responseEl := idp.buildLogoutResponse(statusCode, inResponseTo, destination)
@@ -272,20 +289,20 @@ func (idp *IdentityProvider) BuildLogoutResponseDocument(spEntityID, statusCode,
 	// Logout messages end sessions, so they are signed whatever
 	// SignResponses says.
 	if idp.SignResponses || !idp.InsecureAllowUnsigned {
-		var err error
 		responseEl, err = idp.signElement(responseEl)
 		if err != nil {
-			return nil, fmt.Errorf("error signing logout response: %w", err)
+			return nil, "", fmt.Errorf("error signing logout response: %w", err)
 		}
 	}
 
-	return exportDocument(responseEl)
+	doc, err := exportDocument(responseEl)
+	return doc, destination, err
 }
 
 // BuildLogoutResponseBodyPost builds a LogoutResponse and returns an HTML
 // auto-submit POST form for the HTTP-POST binding.
 func (idp *IdentityProvider) BuildLogoutResponseBodyPost(spEntityID, statusCode, inResponseTo, destination, relayState string) ([]byte, error) {
-	doc, err := idp.BuildLogoutResponseDocument(spEntityID, statusCode, inResponseTo, destination)
+	doc, destination, err := idp.logoutResponse(spEntityID, statusCode, inResponseTo, destination)
 	if err != nil {
 		return nil, err
 	}

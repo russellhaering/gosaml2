@@ -168,3 +168,33 @@ func decodeForm(t *testing.T, form string) string {
 	t.Fatalf("no SAML message in form: %s", form)
 	return ""
 }
+
+func TestResponsesOnlyGoToRegisteredURLs(t *testing.T) {
+	idp, _ := testIdentityProvider(t)
+	const evil = "https://evil.test/"
+
+	_, err := idp.BuildErrorResponseDocument(testSPID, saml2.StatusCodeResponder, "_1", evil)
+	require.ErrorIs(t, err, saml2.ErrBadACSURL)
+	doc, err := idp.BuildErrorResponseDocument(testSPID, saml2.StatusCodeResponder, "_1", "")
+	require.NoError(t, err)
+	require.Contains(t, string(doc.XML), `Destination="`+idp.ServiceProviders[testSPID].ACSURLs[0]+`"`)
+
+	_, err = idp.BuildLogoutResponseDocument(testSPID, saml2.StatusCodeSuccess, "_1", evil)
+	require.ErrorIs(t, err, saml2.ErrBadDestination)
+	_, err = idp.BuildLogoutResponseBodyPost(testSPID, saml2.StatusCodeSuccess, "_1", evil, "")
+	require.ErrorIs(t, err, saml2.ErrBadDestination)
+
+	// Metadata can name a separate endpoint for responses.
+	idp.ServiceProviders[testSPID].SLOResponseURLs = []string{"https://sp.test/slo-response"}
+	body, err := idp.BuildLogoutResponseBodyPost(testSPID, saml2.StatusCodeSuccess, "_1", "", "")
+	require.NoError(t, err)
+	require.Contains(t, string(body), "https://sp.test/slo-response")
+}
+
+func TestErrorResponseSignedWithoutSignResponses(t *testing.T) {
+	idp, _ := testIdentityProvider(t)
+	idp.SignResponses, idp.SignAssertions = false, true
+	doc, err := idp.BuildErrorResponseDocument(testSPID, saml2.StatusCodeResponder, "_1", "")
+	require.NoError(t, err)
+	require.Contains(t, string(doc.XML), "SignatureValue")
+}
