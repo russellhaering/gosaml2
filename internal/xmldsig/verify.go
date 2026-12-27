@@ -439,7 +439,11 @@ func (v *Verifier) parseSignatureElement(parentCtx NSContext, sigEl *xmltree.Ele
 	// Apply the canonicalization method specified in SignedInfo
 	switch alg := AlgorithmID(sig.c14nMethod); alg {
 	case CanonicalXML10ExclusiveAlgorithmId, CanonicalXML10ExclusiveWithCommentsAlgorithmId:
-		err := TransformExcC14n(detachedSignedInfo, "", alg == CanonicalXML10ExclusiveWithCommentsAlgorithmId)
+		prefixList := ""
+		if el := findChildByTag(c14nMethodEl, inclusiveNamespacesTag); el != nil {
+			prefixList = el.SelectAttrValue(prefixListAttr, "")
+		}
+		err := TransformExcC14n(detachedSignedInfo, prefixList, alg == CanonicalXML10ExclusiveWithCommentsAlgorithmId)
 		if err != nil {
 			return nil, err
 		}

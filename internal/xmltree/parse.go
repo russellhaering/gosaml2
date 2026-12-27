@@ -637,7 +637,10 @@ func (p *parser) splitName(name string, off int, kind string) (space, local stri
 		return "", name, nil
 	}
 	space, local = name[:i], name[i+1:]
-	if space == "" || local == "" || strings.Contains(local, ":") {
+	// parseRawName has checked the first character of the whole name, but the
+	// part after the colon must be a valid name too.
+	first, _ := utf8.DecodeRuneInString(local)
+	if space == "" || local == "" || strings.Contains(local, ":") || !isNameStartChar(first) {
 		saved := p.pos
 		p.pos = off
 		defer func() { p.pos = saved }()

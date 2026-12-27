@@ -202,7 +202,10 @@ func canonicalPrepInner(ne *xmltree.Element, seenSoFar map[string]string, budget
 	}
 	*budget--
 
-	SortAttrs(ne.Attr)
+	sortAttrsInScope(ne.Attr, func(prefix string) (string, bool) {
+		uri, ok := seenSoFar[nsSpace+":"+prefix]
+		return uri, ok
+	})
 
 	// Declarations this element introduces, newest last, so they can be
 	// unwound in reverse once its subtree is done.
@@ -309,20 +312,37 @@ func getParentNamespaceAndXmlAttributes(el *xmltree.Element) (map[string]string,
 	return namespaceMap, xmlMap
 }
 
+// enhanceNamespaceAttributes adds namespace declarations and xml: attributes
+// inherited from el's ancestors. Anything el specifies itself takes precedence.
+// Unlike Canonical XML 1.1, version 1.0 inherits every xml: attribute, including
+// xml:id.
 func enhanceNamespaceAttributes(el *xmltree.Element, parentNamespaces map[string]string, parentXmlAttributes map[string]string) {
+	type name struct{ space, key string }
+
+	own := make(map[name]struct{}, len(el.Attr))
+	for _, attr := range el.Attr {
+		own[name{attr.Space, attr.Key}] = struct{}{}
+	}
+
+	inherit := func(space, key, value string) {
+		if _, ok := own[name{space, key}]; !ok {
+			el.Attr = append(el.Attr, xmltree.Attr{Space: space, Key: key, Value: value})
+		}
+	}
+
 	for prefix, uri := range parentNamespaces {
 		// Skip empty namespace URIs - they are undeclarations and should
 		// not be injected onto subset root elements.
 		if uri == "" {
 			continue
 		}
-		if prefix == "xmlns" {
-			el.CreateAttr("xmlns", uri)
+		if prefix == nsSpace {
+			inherit("", nsSpace, uri)
 		} else {
-			el.CreateAttr("xmlns:"+prefix, uri)
+			inherit(nsSpace, prefix, uri)
 		}
 	}
-	for attr, value := range parentXmlAttributes {
-		el.CreateAttr("xml:"+attr, value)
+	for key, value := range parentXmlAttributes {
+		inherit("xml", key, value)
 	}
 }

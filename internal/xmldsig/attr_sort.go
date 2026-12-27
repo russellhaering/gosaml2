@@ -14,8 +14,17 @@ import (
 // attributes is therefore O(n log n); routing this through SortedAttrs
 // instead makes it O(n² log n), which is remotely reachable during
 // pre-authentication canonicalization of an attacker-supplied SignedInfo.
+//
+// Prefixes are resolved from attrs alone, so use sortAttrsInScope for elements
+// that can use prefixes declared on their ancestors.
 func SortAttrs(attrs []xmltree.Attr) {
-	sort.Sort(attrSorter{attrs: attrs, uris: prefixURIs(attrs)})
+	sortAttrsInScope(attrs, nil)
+}
+
+// sortAttrsInScope is SortAttrs for an element whose ancestors' declarations
+// can be looked up with inherited.
+func sortAttrsInScope(attrs []xmltree.Attr, inherited func(prefix string) (string, bool)) {
+	sort.Sort(attrSorter{attrs: attrs, uris: prefixURIs(attrs), inherited: inherited})
 }
 
 // prefixURIs maps each namespace prefix declared in attrs to its URI. The
@@ -38,8 +47,9 @@ func prefixURIs(attrs []xmltree.Attr) map[string]string {
 
 // attrSorter sorts an attribute list using a precomputed prefix->URI map.
 type attrSorter struct {
-	attrs []xmltree.Attr
-	uris  map[string]string
+	attrs     []xmltree.Attr
+	uris      map[string]string
+	inherited func(prefix string) (string, bool)
 }
 
 func (s attrSorter) Len() int      { return len(s.attrs) }
@@ -49,11 +59,20 @@ func (s attrSorter) Less(i, j int) bool {
 	return lessAttr(s.attrs[i], s.attrs[j], s.resolvePrefix)
 }
 
-// resolvePrefix mirrors SortedAttrs.resolvePrefix, including its fallback of
-// returning the prefix itself when the declaration lives on an ancestor.
+// resolvePrefix resolves a prefix from the element's own declarations, then its
+// ancestors'. If there is no declaration it returns the prefix itself, as
+// SortedAttrs.resolvePrefix does.
 func (s attrSorter) resolvePrefix(prefix string) string {
 	if uri, ok := s.uris[prefix]; ok {
 		return uri
+	}
+	if s.inherited != nil {
+		if uri, ok := s.inherited(prefix); ok {
+			return uri
+		}
+	}
+	if prefix == xmlPrefix {
+		return XMLNamespace
 	}
 	return prefix
 }
@@ -152,9 +171,9 @@ func (a SortedAttrs) resolvePrefix(prefix string) string {
 			return attr.Value
 		}
 	}
-	// Fallback: use prefix as-is. This happens when the namespace declaration
-	// is on an ancestor element and hasn't been copied to this element's
-	// attribute list. In practice, both inclusive and exclusive C14N ensure
-	// that the relevant namespace declarations are present.
+	// Fallback: the declaration is on an ancestor, which this type cannot see.
+	if prefix == xmlPrefix {
+		return XMLNamespace
+	}
 	return prefix
 }

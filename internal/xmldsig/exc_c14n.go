@@ -12,11 +12,19 @@ func TransformExcC14n(el *xmltree.Element, inclusiveNamespacesPrefixList string,
 	prefixSet := make(map[string]struct{}, len(prefixes))
 
 	for _, prefix := range prefixes {
+		if prefix == "#default" {
+			prefix = defaultPrefix
+		}
 		prefixSet[prefix] = struct{}{}
 	}
 
-	ctx := NewDefaultNSContext()
-	err := transformExcC14n(ctx, ctx, el, prefixSet, comments)
+	// Namespaces declared by el's ancestors are in scope, but have not been
+	// output.
+	scope, err := NSBuildParentContext(el)
+	if err != nil {
+		return err
+	}
+	err = transformExcC14n(scope, NewDefaultNSContext(), el, prefixSet, comments, true)
 	if err != nil {
 		return err
 	}
@@ -24,7 +32,7 @@ func TransformExcC14n(el *xmltree.Element, inclusiveNamespacesPrefixList string,
 	return nil
 }
 
-func transformExcC14n(ctx, declared NSContext, el *xmltree.Element, inclusiveNamespaces map[string]struct{}, comments bool) error {
+func transformExcC14n(ctx, declared NSContext, el *xmltree.Element, inclusiveNamespaces map[string]struct{}, comments, apex bool) error {
 	if err := ctx.CheckLimit(); err != nil {
 		return err
 	}
@@ -36,6 +44,17 @@ func transformExcC14n(ctx, declared NSContext, el *xmltree.Element, inclusiveNam
 
 	visiblyUtilizedPrefixes := map[string]struct{}{
 		el.Space: {},
+	}
+
+	// Prefixes in the PrefixList are output wherever they are in scope, even if
+	// they are not used. Below the first element, the scope only changes where
+	// something is declared, which the loop over the attributes handles.
+	if apex {
+		for prefix := range scope.prefixes {
+			if _, ok := inclusiveNamespaces[prefix]; ok {
+				visiblyUtilizedPrefixes[prefix] = struct{}{}
+			}
+		}
 	}
 
 	filteredAttrs := []xmltree.Attr{}
@@ -97,7 +116,10 @@ func transformExcC14n(ctx, declared NSContext, el *xmltree.Element, inclusiveNam
 		el.Attr = append(el.Attr, declared.declare(prefix, namespace))
 	}
 
-	SortAttrs(el.Attr)
+	sortAttrsInScope(el.Attr, func(prefix string) (string, bool) {
+		uri, ok := scope.prefixes[prefix]
+		return uri, ok
+	})
 
 	if !comments {
 		c := 0
@@ -112,7 +134,7 @@ func transformExcC14n(ctx, declared NSContext, el *xmltree.Element, inclusiveNam
 
 	// Transform child elements
 	for _, child := range el.ChildElements() {
-		err := transformExcC14n(scope, declared, child, inclusiveNamespaces, comments)
+		err := transformExcC14n(scope, declared, child, inclusiveNamespaces, comments, false)
 		if err != nil {
 			return err
 		}
