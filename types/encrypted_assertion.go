@@ -16,6 +16,7 @@ package types
 
 import (
 	"bytes"
+	"crypto/aes"
 	"crypto/cipher"
 	"crypto/tls"
 	"encoding/base64"
@@ -30,6 +31,9 @@ import (
 // to decrypt messages.
 var ErrDecryptionFailed = errors.New("decryption failed")
 
+// gcmNonceSize is the size of the nonce used by cipher.NewGCM.
+const gcmNonceSize = 12
+
 type EncryptedAssertion struct {
 	XMLName          xml.Name         `xml:"urn:oasis:names:tc:SAML:2.0:assertion EncryptedAssertion"`
 	EncryptionMethod EncryptionMethod `xml:"EncryptedData>EncryptionMethod"`
@@ -42,6 +46,24 @@ func (ea *EncryptedAssertion) DecryptBytes(cert *tls.Certificate) ([]byte, error
 	data, err := base64.StdEncoding.DecodeString(ea.CipherValue)
 	if err != nil {
 		return nil, err
+	}
+
+	// Check everything which doesn't depend on the key before decrypting it, so
+	// that these errors don't reveal whether the key was valid.
+	switch ea.EncryptionMethod.Algorithm {
+	case MethodAES128GCM, MethodAES192GCM, MethodAES256GCM:
+		if len(data) < gcmNonceSize {
+			return nil, fmt.Errorf("encrypted data is smaller than the AES-GCM nonce size %d: actual size %d", gcmNonceSize, len(data))
+		}
+	case MethodAES128CBC, MethodAES256CBC, MethodTripleDESCBC:
+		if len(data)%aes.BlockSize != 0 {
+			return nil, fmt.Errorf("encrypted data is not a multiple of the expected CBC block size %d: actual size %d", aes.BlockSize, len(data))
+		}
+		if len(data) < aes.BlockSize {
+			return nil, fmt.Errorf("encrypted data is smaller than the expected CBC block size %d: actual size %d", aes.BlockSize, len(data))
+		}
+	default:
+		return nil, fmt.Errorf("unknown symmetric encryption method %#v", ea.EncryptionMethod.Algorithm)
 	}
 
 	// EncryptedKey must include CipherValue.  EncryptedKey may be part of EncryptedData.
@@ -66,9 +88,6 @@ func (ea *EncryptedAssertion) DecryptBytes(cert *tls.Certificate) ([]byte, error
 			return nil, fmt.Errorf("cannot create AES-GCM: %s", err)
 		}
 
-		if len(data) < c.NonceSize() {
-			return nil, fmt.Errorf("encrypted data is smaller than the AES-GCM nonce size %d: actual size %d", c.NonceSize(), len(data))
-		}
 		nonce, data := data[:c.NonceSize()], data[c.NonceSize():]
 		plainText, err := c.Open(nil, nonce, data, nil)
 		if err != nil {
@@ -76,12 +95,6 @@ func (ea *EncryptedAssertion) DecryptBytes(cert *tls.Certificate) ([]byte, error
 		}
 		return plainText, nil
 	case MethodAES128CBC, MethodAES256CBC, MethodTripleDESCBC:
-		if len(data)%k.BlockSize() != 0 {
-			return nil, fmt.Errorf("encrypted data is not a multiple of the expected CBC block size %d: actual size %d", k.BlockSize(), len(data))
-		}
-		if len(data) < k.BlockSize() {
-			return nil, fmt.Errorf("encrypted data is smaller than the expected CBC block size %d: actual size %d", k.BlockSize(), len(data))
-		}
 		nonce, data := data[:k.BlockSize()], data[k.BlockSize():]
 		c := cipher.NewCBCDecrypter(k, nonce)
 		c.CryptBlocks(data, data)

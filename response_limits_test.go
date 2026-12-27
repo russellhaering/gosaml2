@@ -171,6 +171,40 @@ func TestLimitsAreSharedBetweenAssertions(t *testing.T) {
 	size := encrypt(deflateBytes(t, []byte(`<a>`+strings.Repeat(`b`, 3*1024*1024)+`</a>`)))
 	require.NotErrorIs(t, f.validate(size), types.ErrDecryptionFailed)
 	require.ErrorIs(t, f.validate(size, size), types.ErrDecryptionFailed)
+
+	// Only decompression can amplify, so documents which aren't compressed
+	// don't count towards MaximumDecompressedBodySize.
+	uncompressed := encrypt([]byte(`<a>` + strings.Repeat(`b`, 3*1024*1024) + `</a>`))
+	require.NotErrorIs(t, f.validate(uncompressed, size), types.ErrDecryptionFailed)
+	require.ErrorIs(t, f.validate(uncompressed, size, size), types.ErrDecryptionFailed)
+}
+
+// Problems with the unencrypted parts of an EncryptedAssertion are described in
+// detail, so they must be reported whether or not the key can be decrypted.
+func TestMalformedCiphertextDoesNotRevealKeyValidity(t *testing.T) {
+	f := newEncryptionFixture(t)
+	f.sp.AllowCBCInUnsignedResponses = true
+
+	badKey := append([]byte(nil), f.wrapped...)
+	badKey[10] ^= 1
+
+	for name, tt := range map[string]struct {
+		alg  string
+		data []byte
+		err  string
+	}{
+		"GCM short":         {types.MethodAES128GCM, make([]byte, 1), "smaller than the AES-GCM nonce size"},
+		"CBC partial block": {types.MethodAES128CBC, make([]byte, 17), "not a multiple"},
+		"CBC empty":         {types.MethodAES128CBC, nil, "smaller than the expected CBC block size"},
+		"unknown algorithm": {"urn:unknown", make([]byte, 32), "unknown symmetric encryption method"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			validErr := f.validate(encryptedAssertionXML(types.MethodRSAOAEP, f.wrapped, tt.alg, tt.data))
+			invalidErr := f.validate(encryptedAssertionXML(types.MethodRSAOAEP, badKey, tt.alg, tt.data))
+			require.ErrorContains(t, validErr, tt.err)
+			require.EqualError(t, invalidErr, validErr.Error())
+		})
+	}
 }
 
 func TestAttributeLimit(t *testing.T) {

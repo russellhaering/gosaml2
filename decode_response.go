@@ -562,9 +562,11 @@ func parseResponse(xml []byte, maxSize int64, maxTokens int64) (*etree.Document,
 func parseLimited(xml []byte, limits *parseLimits) (*etree.Document, *etree.Element, error) {
 	var doc *etree.Document
 	var rawXML []byte
+	var attempts int
 
 	// maybeDeflate treats a size of 0 as unset
 	err := maybeDeflate(xml, max(limits.size, 1), func(xml []byte) error {
+		attempts++
 		if bound := xmlTokenBound(xml); bound > limits.tokens {
 			return fmt.Errorf("document contains too many XML tokens: upper bound %d exceeds maximum of %d", bound, limits.tokens)
 		}
@@ -577,7 +579,11 @@ func parseLimited(xml []byte, limits *parseLimits) (*etree.Document, *etree.Elem
 		return nil, nil, err
 	}
 
-	limits.size -= int64(len(rawXML))
+	// maybeDeflate tries the original data first, then decompresses it. Data that
+	// wasn't compressed is already bounded by the size of the request.
+	if attempts > 1 {
+		limits.size -= int64(len(rawXML))
+	}
 	limits.tokens -= xmlTokenBound(rawXML)
 
 	el := doc.Root()
