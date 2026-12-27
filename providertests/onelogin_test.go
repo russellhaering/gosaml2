@@ -59,11 +59,11 @@ var oneLoginScenarioErrors = map[int]string{
 	// 15 - signed(Response(signed(Assertion))) - 04 Response content changed slightly
 	15: "error validating response: Signature could not be verified",
 	// 16 - Response(encrypted(signed(Assertion))) - 06 CipherValue of EncryptedKey changed slightly
-	16: "error validating response: unable to decrypt encrypted assertion: cannot decrypt, error retrieving private key: rsa internal error: crypto/rsa: decryption error",
+	16: "error validating response: unable to decrypt encrypted assertion: decryption failed",
 	// 17 - signed(Response(encrypted(Assertion))) - 07 Response content changed slightly
 	17: "error validating response: Signature could not be verified",
 	// 18 - signed(Response(encrypted(signed(Assertion)))) - 16 signed (signature valid, still cannot decrypt)
-	18: "error validating response: unable to decrypt encrypted assertion: cannot decrypt, error retrieving private key: rsa internal error: crypto/rsa: decryption error",
+	18: "error validating response: unable to decrypt encrypted assertion: decryption failed",
 	// 81 - Response(Assertion) - 99 missing assertion and response signature
 	81: "error validating response: Missing signature referencing the top-level element",
 	// 82 - Response(Assertion) - 99 missing assertion and response signature
@@ -188,15 +188,18 @@ var oneLoginAtTimes = map[int]string{
 }
 
 func TestOneLoginCasesLocally(t *testing.T) {
-	sp := &saml2.SAMLServiceProvider{
-		IdentityProviderSSOURL:      "https://saml.idp.nope/h9gkjzvb3e", // not required for these tests
-		IdentityProviderIssuer:      "https://saml.idp.nope/h9gkjzvb3e",
-		AssertionConsumerServiceURL: "https://saml.sp.nope/session/sso/saml/acs/rq5jwkvb8z",
-		AudienceURI:                 "https://saml.sp.nope/session/sso/saml/spentityid/rq5jwkvb8z",
-		IDPCertificateStore:         LoadCertificateStore("./testdata/onelogin/idp.signing.cert"),
-		SPKeyStore:                  LoadKeyStore("./testdata/onelogin/sp.encryption.cert", "./testdata/onelogin/sp.encryption.key"),
-		SPSigningKeyStore:           LoadKeyStore("./testdata/onelogin/sp.signing.cert", "./testdata/onelogin/sp.signing.key"),
-		ValidateEncryptionCert:      true,
+	newSP := func() *saml2.SAMLServiceProvider {
+		return &saml2.SAMLServiceProvider{
+			IdentityProviderSSOURL:      "https://saml.idp.nope/h9gkjzvb3e", // not required for these tests
+			IdentityProviderIssuer:      "https://saml.idp.nope/h9gkjzvb3e",
+			AssertionConsumerServiceURL: "https://saml.sp.nope/session/sso/saml/acs/rq5jwkvb8z",
+			AudienceURI:                 "https://saml.sp.nope/session/sso/saml/spentityid/rq5jwkvb8z",
+			IDPCertificateStore:         LoadCertificateStore("./testdata/onelogin/idp.signing.cert"),
+			SPKeyStore:                  LoadKeyStore("./testdata/onelogin/sp.encryption.cert", "./testdata/onelogin/sp.encryption.key"),
+			SPSigningKeyStore:           LoadKeyStore("./testdata/onelogin/sp.signing.cert", "./testdata/onelogin/sp.signing.key"),
+			ValidateEncryptionCert:      true,
+			AllowCBCInUnsignedResponses: true, // required for Response(encrypted(signed(Assertion)))
+		}
 	}
 
 	scenarios := []ProviderTestScenario{}
@@ -205,7 +208,7 @@ func TestOneLoginCasesLocally(t *testing.T) {
 		scenarios = append(scenarios, ProviderTestScenario{
 			ScenarioName:     fmt.Sprintf("Scenario_%02d", idx),
 			Response:         response,
-			ServiceProvider:  spAtTime(sp, getAtTime(idx, oneLoginAtTimes), response),
+			ServiceProvider:  spAtTime(newSP, getAtTime(idx, oneLoginAtTimes), response),
 			CheckError:       scenarioErrorChecker(idx, oneLoginScenarioErrors),
 			CheckWarningInfo: scenarioWarningChecker(idx, oneLoginScenarioWarnings),
 		})

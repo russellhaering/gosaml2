@@ -74,6 +74,13 @@ type SAMLServiceProvider struct {
 	AllowMissingAttributes  bool
 	Clock                   *dsig.Clock
 
+	// ClockSkew is the tolerance applied to time-based validation of
+	// assertions (the Conditions NotBefore and NotOnOrAfter bounds, and the
+	// SubjectConfirmationData NotOnOrAfter bound) to accommodate clock drift
+	// between the identity provider and this service provider. The zero value
+	// applies no tolerance.
+	ClockSkew time.Duration
+
 	// Required encryption key and default signing key.
 	// Deprecated: Use SetSPKeyStore instead of setting or reading this field.
 	SPKeyStore dsig.X509KeyStore
@@ -86,9 +93,31 @@ type SAMLServiceProvider struct {
 	spSigningKeyStoreOverride *KeyStore // When set via SetSPSigningKeyStore, this field is used instead of SPSigningKeyStore
 
 	// MaximumDecompressedBodySize is the maximum size to which a compressed
-	// SAML document will be decompressed. If a compresed document is exceeds
-	// this size during decompression an error will be returned.
+	// SAML document will be decompressed. If a compressed document exceeds
+	// this size during decompression an error will be returned. If 0, a default
+	// of 5MB is used. The limit is shared between a Response and any assertions
+	// that are decrypted from it. It does not apply to documents which are not
+	// compressed: limit the size of request bodies to bound those.
 	MaximumDecompressedBodySize int64
+
+	// MaximumXMLTokens bounds the number of XML tokens allowed in a decoded
+	// document. If 0, a default of 50000 is used. IdPs that emit very large
+	// attribute lists (e.g. group memberships with thousands of values) may
+	// need to raise this. The limit is shared between a Response and any
+	// assertions that are decrypted from it. The total number of attributes
+	// allowed is proportional to it.
+	MaximumXMLTokens int64
+
+	// AllowCBCInUnsignedResponses permits assertions encrypted using a CBC mode
+	// cipher (AES-CBC or 3DES-CBC) in Responses which are not themselves signed.
+	//
+	// CBC ciphertext is malleable. If the Response isn't signed it has to be
+	// decrypted before anything has been authenticated, and an attacker who
+	// can observe why (or how quickly) decryption fails can recover the
+	// contents of an encrypted assertion. Prefer configuring the identity
+	// provider to sign Responses or to encrypt using AES-GCM. If this is
+	// enabled, avoid exposing validation errors to users.
+	AllowCBCInUnsignedResponses bool
 
 	signingContextMu sync.RWMutex
 	signingContext   *dsig.SigningContext
@@ -369,15 +398,26 @@ type ProxyRestriction struct {
 	Audience []string
 }
 
+// WarningInfo describes conditions which callers must check before trusting an
+// assertion. When returned by RetrieveAssertionInfo, each of the booleans is set
+// if it applies to any of the assertions in the Response.
 type WarningInfo struct {
-	OneTimeUse       bool
+	OneTimeUse bool
+
+	// ProxyRestriction is that of the first assertion.
 	ProxyRestriction *ProxyRestriction
-	NotInAudience    bool
-	InvalidTime      bool
+
+	// NotInAudience is set if an assertion isn't restricted to an audience that
+	// includes AudienceURI, including if it has no AudienceRestriction at all.
+	NotInAudience bool
+
+	// InvalidTime is set if an assertion is expired or not yet valid.
+	InvalidTime bool
 }
 
 type AssertionInfo struct {
 	NameID                     string
+	NameIDFormat               string
 	Values                     Values
 	WarningInfo                *WarningInfo
 	SessionIndex               string
